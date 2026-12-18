@@ -491,7 +491,16 @@ function renderMenu() {
 
   const groups = new Map();
   for (const it of m.items) { if (!groups.has(it.category)) groups.set(it.category, []); groups.get(it.category).push(it); }
-  const body = [...groups].map(([cat, items]) => `<div class="cat">${esc(cat)}</div>${items.map(itemHtml).join('')}`).join('');
+  const entries = [...groups];
+  const tabsEl = $('#catTabs');
+  if (entries.length >= 2) {
+    tabsEl.classList.remove('hidden');
+    tabsEl.innerHTML = entries.map(([cat], i) => `<button class="cat-tab${i === 0 ? ' on' : ''}" data-act="jumpCat" data-target="cat-${i}">${esc(cat)}</button>`).join('');
+  } else {
+    tabsEl.classList.add('hidden');
+    tabsEl.innerHTML = '';
+  }
+  const body = entries.map(([cat, items], i) => `<div class="cat" id="cat-${i}">${esc(cat)}</div>${items.map(itemHtml).join('')}`).join('');
 
   $('#menuBody').innerHTML = `
     <div class="scroll">
@@ -564,7 +573,10 @@ function renderOrder() {
   const per = t.total / people;
 
   body.innerHTML = `
-    <div class="section-title">已選餐點（${t.count} 份）</div>
+    <div class="section-head">
+      <div class="section-title">已選餐點（${t.count} 份）</div>
+      <button class="clear-link" data-act="clearOrder">清空訂單</button>
+    </div>
     <div class="card">${list}</div>
 
     <div class="section-title">總計與小費</div>
@@ -789,6 +801,10 @@ const actions = {
   },
   inc: el => changeQty(el.dataset.id, 1),
   dec: el => changeQty(el.dataset.id, -1),
+  jumpCat: el => {
+    $('#catTabs')?.querySelectorAll('.cat-tab').forEach(b => b.classList.toggle('on', b === el));
+    document.getElementById(el.dataset.target)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  },
   removeItem: el => { delete state.qty[el.dataset.id]; saveSession(); renderOrder(); },
   editPrice: el => openPriceEditor(el.dataset.id),
   savePrice: el => {

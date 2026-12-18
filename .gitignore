@@ -4,4 +4,5 @@ node_modules/
 .env.local
 .DS_Store
 test_output/
+test_data/
 SPEC.md

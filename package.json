@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "vercel dev",
-    "check": "node --check api/parse-menu.js && node --check scripts/test-gemini.mjs",
+    "check": "node --check api/parse-menu.js && node --check public/app.js && node --check scripts/test-gemini.mjs",
     "test:list": "node scripts/test-gemini.mjs --list",
     "test:models": "node scripts/test-gemini.mjs",
     "test:fallback": "node scripts/test-gemini.mjs --fallback",

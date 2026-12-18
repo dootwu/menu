@@ -1,9 +1,9 @@
 // Vercel Serverless Function — POST /api/parse-menu
 // 只用 Node.js 內建 fetch，沒有其他 npm 依賴。
-// 環境變數：GEMINI_API_KEY、GOOGLE_CLIENT_ID、ALLOWED_EMAILS
+// 環境變數：GEMINI_API_KEY、GOOGLE_CLIENT_ID
 
 const MODEL = 'gemini-2.5-flash';
-const MAX_IMAGES = 4;
+const MAX_IMAGES = 5;
 const MAX_IMAGE_B64_LENGTH = 3_000_000; // 每張約 2.2MB 原始大小（前端壓縮後通常 < 500KB）
 const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp'];
 const ALLOWED_TAGS = ['local', 'vegetarian', 'vegan', 'spicy', 'gluten', 'dairy', 'nuts', 'egg', 'seafood', 'pork', 'alcohol'];
@@ -116,9 +116,9 @@ export default async function handler(req, res) {
     return sendJson(res, 405, { error: 'Method Not Allowed' });
   }
 
-  const { GEMINI_API_KEY, GOOGLE_CLIENT_ID, ALLOWED_EMAILS } = process.env;
-  if (!GEMINI_API_KEY || !GOOGLE_CLIENT_ID || !ALLOWED_EMAILS) {
-    return sendJson(res, 500, { error: '伺服器環境變數未設定完整（GEMINI_API_KEY / GOOGLE_CLIENT_ID / ALLOWED_EMAILS）' });
+  const { GEMINI_API_KEY, GOOGLE_CLIENT_ID } = process.env;
+  if (!GEMINI_API_KEY || !GOOGLE_CLIENT_ID) {
+    return sendJson(res, 500, { error: '伺服器環境變數未設定完整（GEMINI_API_KEY / GOOGLE_CLIENT_ID）' });
   }
 
   let body = req.body;
@@ -140,13 +140,7 @@ export default async function handler(req, res) {
   }
   if (!email) return sendJson(res, 401, { error: '登入已失效，請重新登入' });
 
-  // 2) 白名單
-  const allowList = ALLOWED_EMAILS.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-  if (!allowList.includes(email)) {
-    return sendJson(res, 403, { error: `此帳號（${email}）不在允許名單內` });
-  }
-
-  // 3) 驗證輸入
+  // 2) 驗證輸入
   const c = COUNTRY[country];
   if (!c) return sendJson(res, 400, { error: '不支援的國家代碼' });
   if (!Array.isArray(images) || images.length === 0 || images.length > MAX_IMAGES) {
@@ -161,7 +155,7 @@ export default async function handler(req, res) {
     }
   }
 
-  // 4) 呼叫 Gemini（Structured Output）
+  // 3) 呼叫 Gemini（Structured Output）
   const payload = {
     contents: [{
       role: 'user',

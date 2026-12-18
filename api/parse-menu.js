@@ -2,7 +2,7 @@
 // 只用 Node.js 內建 fetch，沒有其他 npm 依賴。
 // 環境變數：GEMINI_API_KEY、GOOGLE_CLIENT_ID
 
-const MODEL = 'gemini-2.5-flash';
+const MODEL = 'gemini-3.5-flash-lite';
 const MAX_IMAGES = 5;
 const MAX_IMAGE_B64_LENGTH = 3_000_000; // 每張約 2.2MB 原始大小（前端壓縮後通常 < 500KB）
 const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp'];

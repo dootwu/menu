@@ -3,7 +3,6 @@
 // 環境變數：GEMINI_API_KEY、GOOGLE_CLIENT_ID
 
 const MODELS = [
-  'gemini-3.8-flash',
   'gemini-4-hydrogen',
 ];
 const MAX_IMAGES = 5;

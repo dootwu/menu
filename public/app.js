@@ -556,7 +556,7 @@ function renderOrder() {
   }).join('');
 
   const isCustom = state.tipCustomMode || !TIP_PRESETS.includes(state.tipPct);
-  const tipOpts = TIP_PRESETS.map(p => `<option value="${p}"${!isCustom && state.tipPct === p ? ' selected' : ''}>${p === 0 ? '無 (0%)' : p + '%'}</option>`).join('')
+  const tipOpts = TIP_PRESETS.map(p => `<option value="${p}"${!isCustom && state.tipPct === p ? ' selected' : ''}>${p}%</option>`).join('')
     + `<option value="custom"${isCustom ? ' selected' : ''}>自訂 %</option>`;
   const note = state.menu.serviceChargeNote ? `<p class="hint-brass">⚜ <span>${esc(state.menu.serviceChargeNote)}</span></p>` : '';
 

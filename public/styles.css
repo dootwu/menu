@@ -30,7 +30,7 @@ main{flex:1;width:100%;max-width:560px;margin:0 auto}
 .topbar-inner>.left{justify-self:start;display:flex;align-items:center;gap:8px;min-width:0}
 .topbar-inner>.center{justify-self:center;text-align:center;min-width:0;max-width:56vw}
 .topbar-inner>.right{justify-self:end;display:flex;align-items:center;gap:6px}
-.brand{display:flex;align-items:center;gap:8px;font-family:var(--serif);font-size:20px;font-weight:700;letter-spacing:.3px;color:var(--paper);white-space:nowrap}
+.brand{display:flex;align-items:center;gap:9px;font-family:"Great Vibes",var(--serif);font-size:27px;font-weight:400;line-height:1.1;letter-spacing:.5px;color:var(--paper);text-shadow:0 1px 8px rgba(176,141,87,.35);white-space:nowrap}
 .brand svg{width:28px;height:28px;flex:none}
 .bar-title{font-family:var(--serif);font-weight:700;font-size:17px;color:var(--paper);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bar-sub{font-size:11px;color:var(--shell-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

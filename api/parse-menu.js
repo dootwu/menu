@@ -4,7 +4,6 @@
 
 const MODELS = [
   'gemini-3.8-flash',
-  'gemini-3.6-flash',
   'gemini-4-hydrogen',
 ];
 const MAX_IMAGES = 5;
@@ -159,7 +158,7 @@ export default async function handler(req, res) {
     }
   }
 
-  // 3) 呼叫 Gemini（Structured Output + 多模型自動備援）
+  // 3) 呼叫 Gemini（Structured Output + 多模型自動備援 + 單模型 20 秒逾時）
   const payload = {
     contents: [{
       role: 'user',
@@ -178,15 +177,23 @@ export default async function handler(req, res) {
 
   let gemini;
   let lastStatus = 502;
-  try {
-    for (const model of MODELS) {
+  let hadTimeout = false;
+  const startedAt = Date.now();
+
+  for (const model of MODELS) {
+    const remaining = 50_000 - (Date.now() - startedAt);
+    if (remaining < 5_000) break;
+
+    const perModelTimeout = Math.min(25_000, remaining);
+    try {
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(50_000),
+        signal: AbortSignal.timeout(perModelTimeout),
       });
       if (r.ok) {
+        console.log(`Gemini ok (${model}) in ${Date.now() - startedAt}ms`);
         gemini = await r.json();
         break;
       }
@@ -196,18 +203,22 @@ export default async function handler(req, res) {
         continue;
       }
       break;
+    } catch (err) {
+      const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+      if (isTimeout) hadTimeout = true;
+      console.error(`Gemini fetch failed (${model})`, err?.name || err);
+      continue;
     }
+  }
 
-    if (!gemini) {
-      const msg = (lastStatus === 429 || lastStatus === 503)
-        ? '翻譯服務目前忙碌中，請稍等幾秒再試'
-        : '翻譯服務暫時無法使用';
-      return sendJson(res, 502, { error: msg });
+  if (!gemini) {
+    if (hadTimeout && lastStatus === 502) {
+      return sendJson(res, 504, { error: '翻譯逾時，請減少張數後重試' });
     }
-  } catch (err) {
-    console.error('Gemini fetch failed', err);
-    const timeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
-    return sendJson(res, timeout ? 504 : 502, { error: timeout ? '翻譯逾時，請減少張數後重試' : '無法連線至翻譯服務' });
+    const msg = (lastStatus === 429 || lastStatus === 503)
+      ? '翻譯服務目前忙碌中，請稍等幾秒再試'
+      : '翻譯服務暫時無法使用';
+    return sendJson(res, 502, { error: msg });
   }
 
   const text = (gemini?.candidates?.[0]?.content?.parts || [])

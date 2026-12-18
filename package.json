@@ -1,0 +1,14 @@
+{
+  "name": "menu-scroll-pwa",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Menu Scroll — 歐洲四國菜單翻譯點餐 PWA",
+  "type": "module",
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "dev": "vercel dev",
+    "check": "node --check api/parse-menu.js && node --check api/config.js"
+  }
+}

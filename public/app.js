@@ -9,10 +9,54 @@ const AI_CONTRAST = 1.15;
 const TIP_PRESETS = [0, 5, 10, 12, 15];
 
 const COUNTRIES = {
-  CZ: { code:'CZ', name:'捷克',   lang:'cs-CZ', currency:'CZK', symbol:'Kč', rate:1.4,   orderTitle:'Objednávka', totalLabel:'Celkem',    bill:'Účet, prosím.',        thanks:'Děkuji, bylo to moc dobré!' },
-  AT: { code:'AT', name:'奧地利', lang:'de-AT', currency:'EUR', symbol:'€',  rate:35.5,  orderTitle:'Bestellung', totalLabel:'Gesamt',    bill:'Die Rechnung, bitte.', thanks:'Danke, es war sehr lecker!' },
-  DE: { code:'DE', name:'德國',   lang:'de-DE', currency:'EUR', symbol:'€',  rate:35.5,  orderTitle:'Bestellung', totalLabel:'Gesamt',    bill:'Die Rechnung, bitte.', thanks:'Danke, es hat sehr gut geschmeckt!' },
-  HU: { code:'HU', name:'匈牙利', lang:'hu-HU', currency:'HUF', symbol:'Ft', rate:0.088, orderTitle:'Rendelés',   totalLabel:'Összesen',  bill:'A számlát, kérem.',    thanks:'Köszönöm, nagyon finom volt!' },
+  CZ: {
+    code:'CZ', name:'捷克', lang:'cs-CZ', currency:'CZK', symbol:'Kč', rate:1.4,
+    orderTitle:'Objednávka', totalLabel:'Celkem',
+    phrases: [
+      { k:'結帳',         p:'Účet, prosím.' },
+      { k:'刷卡結帳',     p:'Mohu platit kartou?' },
+      { k:'很好吃！',     p:'Bylo to moc dobré!' },
+      { k:'謝謝',         p:'Děkuji moc!' },
+      { k:'請問洗手間',   p:'Kde jsou prosím toalety?' },
+      { k:'請給我水',     p:'Vodu, prosím.' },
+    ],
+  },
+  AT: {
+    code:'AT', name:'奧地利', lang:'de-AT', currency:'EUR', symbol:'€', rate:35.5,
+    orderTitle:'Bestellung', totalLabel:'Gesamt',
+    phrases: [
+      { k:'結帳',         p:'Die Rechnung, bitte.' },
+      { k:'刷卡結帳',     p:'Kann ich mit Karte zahlen?' },
+      { k:'很好吃！',     p:'Es war sehr lecker!' },
+      { k:'謝謝',         p:'Vielen Dank!' },
+      { k:'請問洗手間',   p:'Wo sind bitte die Toiletten?' },
+      { k:'請給我水',     p:'Leitungswasser, bitte.' },
+    ],
+  },
+  DE: {
+    code:'DE', name:'德國', lang:'de-DE', currency:'EUR', symbol:'€', rate:35.5,
+    orderTitle:'Bestellung', totalLabel:'Gesamt',
+    phrases: [
+      { k:'結帳',         p:'Die Rechnung, bitte.' },
+      { k:'刷卡結帳',     p:'Kann ich mit Karte zahlen?' },
+      { k:'很好吃！',     p:'Es hat sehr gut geschmeckt!' },
+      { k:'謝謝',         p:'Vielen Dank!' },
+      { k:'請問洗手間',   p:'Wo sind bitte die Toiletten?' },
+      { k:'請給我水',     p:'Wasser, bitte.' },
+    ],
+  },
+  HU: {
+    code:'HU', name:'匈牙利', lang:'hu-HU', currency:'HUF', symbol:'Ft', rate:0.088,
+    orderTitle:'Rendelés', totalLabel:'Összesen',
+    phrases: [
+      { k:'結帳',         p:'A számlát, kérem.' },
+      { k:'刷卡結帳',     p:'Fizethetek kártyával?' },
+      { k:'很好吃！',     p:'Nagyon finom volt!' },
+      { k:'謝謝',         p:'Köszönöm szépen!' },
+      { k:'請問洗手間',   p:'Merre van a mosdó, kérem?' },
+      { k:'請給我水',     p:'Vizet kérek szépen.' },
+    ],
+  },
 };
 
 const FLAGS = {
@@ -47,6 +91,7 @@ const state = {
   people: LS.get('ms.people', 5),
   images: LS.get('ms.images', []),     // [{ id, dataUrl }]
   menu: null, qty: {}, overrides: {}, tipPct: 10,
+  tipCustomMode: false,
   passcode: LS.get('ms.passcode', ''),
   appendMode: false,
   lb: { idx: 0, zoom: 1 },
@@ -510,9 +555,9 @@ function renderOrder() {
     </div>`;
   }).join('');
 
-  const isCustom = !TIP_PRESETS.includes(state.tipPct);
-  const pills = TIP_PRESETS.map(p => `<button class="pill${state.tipPct === p ? ' on' : ''}" data-act="tip" data-pct="${p}">${p === 0 ? '無' : p + '%'}</button>`).join('')
-    + `<button class="pill${isCustom ? ' on' : ''}" data-act="tipCustom">${isCustom ? `自訂 ${state.tipPct}%` : '自訂 %'}</button>`;
+  const isCustom = state.tipCustomMode || !TIP_PRESETS.includes(state.tipPct);
+  const tipOpts = TIP_PRESETS.map(p => `<option value="${p}"${!isCustom && state.tipPct === p ? ' selected' : ''}>${p === 0 ? '無 (0%)' : p + '%'}</option>`).join('')
+    + `<option value="custom"${isCustom ? ' selected' : ''}>自訂 %</option>`;
   const note = state.menu.serviceChargeNote ? `<p class="hint-brass">⚜ <span>${esc(state.menu.serviceChargeNote)}</span></p>` : '';
 
   const people = Math.max(1, state.people);
@@ -522,15 +567,26 @@ function renderOrder() {
     <div class="section-title">已選餐點（${t.count} 份）</div>
     <div class="card">${list}</div>
 
-    <div class="section-title">服務費 / 小費</div>
-    <div class="card"><div class="pills">${pills}</div>${note}</div>
-
-    <div class="section-title">總計</div>
+    <div class="section-title">總計與小費</div>
     <div class="card rows">
-      <div class="row"><span>餐點小計</span><span>${fmtLocal(t.sub)}</span></div>
-      <div class="row"><span>小費 ${state.tipPct}%</span><span>${fmtLocal(t.tip)}</span></div>
-      <div class="row total"><span>含小費總額</span><span>${fmtLocal(t.total)}</span></div>
-      <div class="twd-line">≈ ${fmtTWD(t.total * rate())}</div>
+      <div class="row sub"><span>餐點小計</span><span>${fmtLocal(t.sub)}</span></div>
+      <div class="row tip-row">
+        <div class="tip-ctl">
+          <label for="tipSelect">服務費 / 小費</label>
+          <select id="tipSelect" class="tip-select" aria-label="選擇小費比例">${tipOpts}</select>
+        </div>
+        <span id="tipAmtVal">${fmtLocal(t.tip)}</span>
+      </div>
+      ${isCustom ? `<div class="tip-custom">
+        <label for="tipCustomInput">自訂比例</label>
+        <div class="tip-input-wrap">
+          <input class="field" id="tipCustomInput" type="number" inputmode="decimal" step="any" min="0" max="100" value="${state.tipPct}" placeholder="例如 8">
+          <span>%</span>
+        </div>
+      </div>` : ''}
+      ${note}
+      <div class="row total"><span>含小費總額</span><span id="totalAmtVal">${fmtLocal(t.total)}</span></div>
+      <div class="twd-line" id="totalTwdVal">≈ ${fmtTWD(t.total * rate())}</div>
       ${t.unpriced ? `<div class="warn">※ 有 ${t.unpriced} 份餐點價格未顯示，未計入總額（可回菜單點價格手動輸入）</div>` : ''}
     </div>
 
@@ -539,8 +595,35 @@ function renderOrder() {
       <div class="split"><span>平分人數</span>
         <div class="stepper dark"><button data-act="peopleDec" aria-label="減少人數">−</button><span class="n">${people}</span><button data-act="peopleInc" aria-label="增加人數">+</button></div>
       </div>
-      <div class="split per"><span>每人約</span><div class="per-amt">${fmtLocal(per)}<small>≈ ${fmtTWD(per * rate())}</small></div></div>
+      <div class="split per"><span>每人約</span><div class="per-amt" id="perAmtVal">${fmtLocal(per)}<small>≈ ${fmtTWD(per * rate())}</small></div></div>
     </div>`;
+
+  $('#tipSelect')?.addEventListener('change', e => {
+    const v = e.target.value;
+    if (v === 'custom') {
+      state.tipCustomMode = true;
+      renderOrder();
+      setTimeout(() => { const inp = $('#tipCustomInput'); inp?.focus(); inp?.select(); }, 50);
+    } else {
+      state.tipCustomMode = false;
+      state.tipPct = Number(v);
+      saveSession();
+      renderOrder();
+    }
+  });
+  $('#tipCustomInput')?.addEventListener('input', e => {
+    const raw = e.target.value.trim().replace(',', '.');
+    const v = raw === '' ? 0 : parseFloat(raw);
+    if (!(v >= 0 && v <= 100)) return;
+    state.tipPct = Math.round(v * 10) / 10;
+    saveSession();
+    const nt = calc();
+    const nper = nt.total / Math.max(1, state.people);
+    $('#tipAmtVal').textContent = fmtLocal(nt.tip);
+    $('#totalAmtVal').textContent = fmtLocal(nt.total);
+    $('#totalTwdVal').textContent = `≈ ${fmtTWD(nt.total * rate())}`;
+    $('#perAmtVal').innerHTML = `${fmtLocal(nper)}<small>≈ ${fmtTWD(nper * rate())}</small>`;
+  });
 }
 
 /* ======================= Screen 4: Staff ======================= */
@@ -565,8 +648,7 @@ function renderStaff() {
       <span class="val">${fmtLocal(t.sub)}<small>≈ ${fmtTWD(t.sub * rate())}</small></span></div>
     ${t.tip > 0 ? `<div class="s-tip">含 ${state.tipPct}% 小費：${fmtLocal(t.total)}（≈ ${fmtTWD(t.total * rate())}）</div>` : ''}
     <div class="phrases">
-      <button class="phrase" data-act="say" data-say="${esc(c.bill)}"><div class="txt"><div class="k">結帳</div><div class="p">${esc(c.bill)}</div></div><span class="speaker">${ICON.speaker}</span></button>
-      <button class="phrase" data-act="say" data-say="${esc(c.thanks)}"><div class="txt"><div class="k">致謝</div><div class="p">${esc(c.thanks)}</div></div><span class="speaker">${ICON.speaker}</span></button>
+      ${c.phrases.map(ph => `<button class="phrase" data-act="say" data-say="${esc(ph.p)}"><div class="txt"><div class="k">${esc(ph.k)}</div><div class="p">${esc(ph.p)}</div></div><span class="speaker">${ICON.speaker}</span></button>`).join('')}
     </div>`;
 }
 
@@ -655,13 +737,6 @@ function openPriceEditor(id) {
     </div>`, root => setTimeout(() => root.querySelector('#priceInput').focus(), 250));
 }
 
-function openCustomTip() {
-  openSheet(`<h3>自訂小費 %</h3>
-    <input class="field wide" id="tipInput" type="number" inputmode="decimal" step="any" min="0" max="100" value="${TIP_PRESETS.includes(state.tipPct) ? '' : state.tipPct}" placeholder="例如 8">
-    <div class="sheet-actions"><button class="btn btn-ghost btn-sm" data-act="closeSheet">取消</button><button class="btn btn-primary btn-sm" data-act="saveTip">套用</button></div>`,
-    root => setTimeout(() => root.querySelector('#tipInput').focus(), 250));
-}
-
 /* ======================= Lightbox ======================= */
 function openLightbox() { state.lb = { idx: 0, zoom: 1 }; $('#lightbox').classList.remove('hidden'); renderLightbox(); }
 function renderLightbox() {
@@ -730,13 +805,6 @@ const actions = {
   toStaff: () => { if (calc().count) show('staff'); },
   backToOrder: () => { try { speechSynthesis.cancel(); } catch {} show('order'); },
   clearOrder: () => { if (!confirm('確定要清空所有已選餐點嗎？')) return; state.qty = {}; saveSession(); show('menu'); },
-  tip: el => { state.tipPct = Number(el.dataset.pct); saveSession(); renderOrder(); },
-  tipCustom: openCustomTip,
-  saveTip: () => {
-    const v = parseFloat($('#tipInput').value.replace(',', '.'));
-    if (!(v >= 0 && v <= 100)) return toast('請輸入 0–100 之間的數字');
-    state.tipPct = Math.round(v * 10) / 10; saveSession(); closeSheet(); renderOrder();
-  },
   peopleInc: () => { state.people = Math.min(50, state.people + 1); LS.set('ms.people', state.people); renderOrder(); },
   peopleDec: () => { state.people = Math.max(1, state.people - 1); LS.set('ms.people', state.people); renderOrder(); },
   say: el => speak(el.dataset.say),
@@ -761,7 +829,6 @@ document.addEventListener('keydown', e => {
     if ($('#sheet').classList.contains('open')) {
       if (e.target.id === 'settingsPasscode') actions.saveSettingsPasscode();
       if (e.target.id === 'priceInput') $('[data-act="savePrice"]')?.click();
-      if (e.target.id === 'tipInput') actions.saveTip();
     }
   }
 });

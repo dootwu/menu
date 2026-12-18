@@ -2,7 +2,11 @@
 // 只用 Node.js 內建 fetch，沒有其他 npm 依賴。
 // 環境變數：GEMINI_API_KEY、GOOGLE_CLIENT_ID
 
-const MODEL = 'gemini-3.5-flash-lite';
+const MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.6-flash',
+  'gemini-4-hydrogen',
+];
 const MAX_IMAGES = 5;
 const MAX_IMAGE_B64_LENGTH = 3_000_000; // 每張約 2.2MB 原始大小（前端壓縮後通常 < 500KB）
 const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp'];
@@ -155,7 +159,7 @@ export default async function handler(req, res) {
     }
   }
 
-  // 3) 呼叫 Gemini（Structured Output）
+  // 3) 呼叫 Gemini（Structured Output + 多模型自動備援）
   const payload = {
     contents: [{
       role: 'user',
@@ -169,24 +173,37 @@ export default async function handler(req, res) {
       maxOutputTokens: 16384,
       responseMimeType: 'application/json',
       responseSchema: RESPONSE_SCHEMA,
-      thinkingConfig: { thinkingBudget: 1024 },
     },
   };
 
   let gemini;
+  let lastStatus = 502;
   try {
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(55_000),
-    });
-    if (!r.ok) {
-      console.error('Gemini error', r.status, (await r.text()).slice(0, 1000));
-      const msg = r.status === 429 ? '翻譯服務忙碌中，請稍後再試' : '翻譯服務暫時無法使用';
+    for (const model of MODELS) {
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(50_000),
+      });
+      if (r.ok) {
+        gemini = await r.json();
+        break;
+      }
+      lastStatus = r.status;
+      console.error(`Gemini error (${model})`, r.status, (await r.text()).slice(0, 1000));
+      if (r.status === 503 || r.status === 429 || r.status === 404) {
+        continue;
+      }
+      break;
+    }
+
+    if (!gemini) {
+      const msg = (lastStatus === 429 || lastStatus === 503)
+        ? '翻譯服務目前忙碌中，請稍等幾秒再試'
+        : '翻譯服務暫時無法使用';
       return sendJson(res, 502, { error: msg });
     }
-    gemini = await r.json();
   } catch (err) {
     console.error('Gemini fetch failed', err);
     const timeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';

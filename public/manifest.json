@@ -1,6 +1,6 @@
 {
-  "name": "Menu Scroll — 菜單翻譯點餐",
-  "short_name": "Menu Scroll",
+  "name": "Menu — 菜單翻譯點餐",
+  "short_name": "Menu",
   "description": "拍下外文菜單，翻譯、點餐、分帳、給店員看。",
   "lang": "zh-Hant-TW",
   "start_url": "/",

@@ -51,20 +51,18 @@ const RESPONSE_SCHEMA = {
 };
 
 function buildPrompt(c, count) {
-  return `你是專業的歐洲餐廳菜單 OCR 與翻譯助理。
-以下 ${count} 張照片是同一家位於${c.zh}（${c.name}）的餐廳菜單（可能是多頁，或同一頁不同角度），主要語言為 ${c.language}，幣別預期為 ${c.currency}（${c.symbol}）。
+  return `你是歐洲餐廳菜單翻譯助理。以下 ${count} 張照片是位於${c.zh}（${c.name}）的菜單，語言為 ${c.language}，幣別 ${c.currency}（${c.symbol}）。
 
-請依照以下規則輸出 JSON：
-1. 辨識所有可點的餐點與飲料，跨照片「合併並去除重複」（同名同價視為同一品項），依菜單原本的分類與順序輸出。
-2. originalName：逐字保留菜單上的原文拼法，包含變音符號（如 č、ř、ů、ä、ü、ß、ő、ű）、份量與容量（如 0,5 l、200 g），不可自行修正、翻譯或改寫。
-3. translatedName：翻譯成台灣慣用的繁體中文菜名，簡潔易懂。
-4. description：用繁體中文 30 字內說明這道菜是什麼（主要食材、作法、口味）；若菜單附有說明請參考。
-5. category：用繁體中文寫分類名稱（例如：湯品、前菜、主菜、配菜、甜點、飲料、啤酒、葡萄酒），盡量沿用菜單原有分類。
-6. price：只填數字（以 ${c.currency} 計，小數點用「.」，不含符號）。價格模糊、被遮住或沒拍到時填 null，絕對不要猜測。
-7. tags：只能使用這些代碼 —— local（在地傳統特色菜）、vegetarian（素食）、vegan（全素）、spicy（辣）、gluten（含麩質）、dairy（含乳製品）、nuts（含堅果）、egg（含蛋）、seafood（魚類／海鮮）、pork（豬肉）、alcohol（含酒精）。過敏原依菜單標示或該菜色的常見食材合理判斷。
-8. restaurantNameOriginal：照片上的餐廳原文名稱，看不到就填 null；restaurantNameZh 為其中文音譯或意譯，沒有就填 null。
-9. serviceChargeNote：若菜單註明服務費／小費規定（如 Service charge、Bedienung inkl.、Obsluha、Szervizdíj），用繁體中文簡述（例如「菜單註明另收 12.5% 服務費」），否則填 null。
-10. currency 填 ISO 4217 代碼，currencySymbol 填貨幣符號。`;
+請只輸出精簡 JSON，規則如下：
+1. 辨識所有餐點與飲料，跨照片合併去重。
+2. originalName：保留原文菜名與份量。
+3. translatedName：簡短的繁體中文菜名。
+4. category：繁體中文分類（如：前菜、主菜、湯品、甜點、飲料、啤酒）。
+5. price：純數字（看不清楚填 null）。
+6. description：一律填空字串 ""，以加快速度。
+7. tags：一律填空陣列 []。
+8. restaurantNameOriginal / restaurantNameZh / serviceChargeNote：有看到就簡寫，沒有填 null。
+9. currency 填 ${c.currency}，currencySymbol 填 ${c.symbol}。`;
 }
 
 function sendJson(res, status, body) {
@@ -158,7 +156,7 @@ export default async function handler(req, res) {
     }
   }
 
-  // 3) 呼叫 Gemini（Structured Output + 多模型自動備援 + 單模型 20 秒逾時）
+  // 3) 呼叫 Gemini（精簡快速版 + 多模型備援 + 單模型 45 秒逾時）
   const payload = {
     contents: [{
       role: 'user',
@@ -168,8 +166,8 @@ export default async function handler(req, res) {
       ],
     }],
     generationConfig: {
-      temperature: 0.2,
-      maxOutputTokens: 16384,
+      temperature: 0.1,
+      maxOutputTokens: 8192,
       responseMimeType: 'application/json',
       responseSchema: RESPONSE_SCHEMA,
     },
@@ -184,7 +182,7 @@ export default async function handler(req, res) {
     const remaining = 50_000 - (Date.now() - startedAt);
     if (remaining < 5_000) break;
 
-    const perModelTimeout = Math.min(25_000, remaining);
+    const perModelTimeout = Math.min(45_000, remaining);
     try {
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
         method: 'POST',

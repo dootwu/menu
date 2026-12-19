@@ -92,6 +92,7 @@ const state = {
   images: LS.get('ms.images', []),     // [{ id, dataUrl }]
   menu: null, qty: {}, overrides: {}, tipPct: 10,
   tipCustomMode: false,
+  onlySelected: false,
   staffChecked: {},
   passcode: LS.get('ms.passcode', ''),
   appendMode: false,
@@ -199,11 +200,11 @@ function renderHome() {
       </div>`;
   } else {
     const thumbs = state.images.map((im, i) => `
-      <div class="thumb"><img src="${im.dataUrl}" alt="菜單第 ${i + 1} 張"><span class="idx">${i + 1}</span>
+      <div class="thumb"><button class="thumb-img" data-act="previewImg" data-idx="${i}" aria-label="放大檢視第 ${i + 1} 張"><img src="${im.dataUrl}" alt="菜單第 ${i + 1} 張"></button><span class="idx">${i + 1}</span>
         <button class="del" data-act="removeImg" data-id="${im.id}" aria-label="刪除第 ${i + 1} 張">×</button></div>`).join('');
     const addTile = n < MAX_IMAGES ? `<button class="thumb-add" data-act="pickCamera">${ICON.plus}補拍</button>` : '';
     up.innerHTML = `
-      <div class="thumb-hint"><span>已選 ${n} / ${MAX_IMAGES} 張</span><span>點 × 可刪除</span></div>
+      <div class="thumb-hint"><span>已選 ${n} / ${MAX_IMAGES} 張</span><span>點圖放大檢查 · 點 × 刪除</span></div>
       <div class="thumbs">${thumbs}${addTile}</div>
       <div class="upload-actions">
         <button class="btn btn-primary" data-act="startTranslate">${ICON.sparkle}開始翻譯（共 ${n} 張）</button>
@@ -493,7 +494,7 @@ function acceptMenu(data) {
     serviceChargeNote: data.serviceChargeNote || null,
     items,
   };
-  state.qty = {}; state.overrides = {};
+  state.qty = {}; state.overrides = {}; state.onlySelected = false;
   state.tipPct = state.menu.serviceChargeNote ? 0 : 10;
   saveSession();
   show('menu');
@@ -529,23 +530,51 @@ function itemHtml(it) {
   </div>`;
 }
 
+let catObserver = null;
+function setActiveCatTab(targetId) {
+  const tabsEl = $('#catTabs'); if (!tabsEl) return;
+  let active = null;
+  tabsEl.querySelectorAll('.cat-tab[data-target]').forEach(b => {
+    const on = b.dataset.target === targetId;
+    b.classList.toggle('on', on);
+    if (on) active = b;
+  });
+  active?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+}
+
+function renderCatTabs(entries) {
+  const tabsEl = $('#catTabs');
+  const selCount = calc().count;
+  if (!selCount && state.onlySelected) state.onlySelected = false;
+  if (entries.length < 2 && !selCount) {
+    tabsEl.classList.add('hidden');
+    tabsEl.innerHTML = '';
+    return;
+  }
+  tabsEl.classList.remove('hidden');
+  const selBtn = selCount ? `<button class="cat-tab sel-filter${state.onlySelected ? ' on' : ''}" data-act="toggleOnlySelected">已選 (${selCount})</button>` : '';
+  const catBtns = entries.length >= 2
+    ? entries.map(([cat], i) => `<button class="cat-tab${!state.onlySelected && i === 0 ? ' on' : ''}" data-act="jumpCat" data-target="cat-${i}">${esc(cat)}</button>`).join('')
+    : '';
+  tabsEl.innerHTML = selBtn + catBtns;
+}
+
 function renderMenu({ animate = true } = {}) {
   const m = state.menu;
   if (!m) { show('home'); return; }
   $('#menuTitle').textContent = m.restaurantNameOriginal || m.restaurantNameZh || '翻譯菜單';
   $('#menuSub').textContent = m.restaurantNameOriginal && m.restaurantNameZh ? m.restaurantNameZh : `${C().name} · ${m.items.length} 道`;
 
+  if (state.onlySelected && !calc().count) state.onlySelected = false;
+  const allGroups = new Map();
+  for (const it of m.items) { if (!allGroups.has(it.category)) allGroups.set(it.category, []); allGroups.get(it.category).push(it); }
+  const allEntries = [...allGroups];
+  renderCatTabs(allEntries);
+
+  const visibleItems = state.onlySelected ? m.items.filter(it => state.qty[it.id] > 0) : m.items;
   const groups = new Map();
-  for (const it of m.items) { if (!groups.has(it.category)) groups.set(it.category, []); groups.get(it.category).push(it); }
+  for (const it of visibleItems) { if (!groups.has(it.category)) groups.set(it.category, []); groups.get(it.category).push(it); }
   const entries = [...groups];
-  const tabsEl = $('#catTabs');
-  if (entries.length >= 2) {
-    tabsEl.classList.remove('hidden');
-    tabsEl.innerHTML = entries.map(([cat], i) => `<button class="cat-tab${i === 0 ? ' on' : ''}" data-act="jumpCat" data-target="cat-${i}">${esc(cat)}</button>`).join('');
-  } else {
-    tabsEl.classList.add('hidden');
-    tabsEl.innerHTML = '';
-  }
   const body = entries.map(([cat, items], i) => `<div class="cat" id="cat-${i}">${esc(cat)}</div>${items.map(itemHtml).join('')}`).join('');
 
   $('#menuBody').innerHTML = `
@@ -567,14 +596,36 @@ function renderMenu({ animate = true } = {}) {
       <button class="btn btn-secondary btn-sm" data-act="openAddPages">${ICON.plus}加拍更多頁（酒單／下一頁）</button>
     </div>`;
   renderMenuSum();
+
+  // Scroll Spy：滑動菜單時自動高亮當前分類
+  catObserver?.disconnect();
+  catObserver = null;
+  if (!state.onlySelected && entries.length >= 2 && 'IntersectionObserver' in window) {
+    catObserver = new IntersectionObserver(obs => {
+      for (const e of obs) {
+        if (e.isIntersecting) { setActiveCatTab(e.target.id); break; }
+      }
+    }, { rootMargin: '-115px 0px -70% 0px', threshold: 0 });
+    entries.forEach((_, i) => { const el = document.getElementById(`cat-${i}`); if (el) catObserver.observe(el); });
+  }
 }
 function renderMenuSum() {
   const t = calc();
   $('#menuSum').innerHTML = `<div class="l1">已選 <b>${t.count}</b> 道${t.unpriced ? `（${t.unpriced} 項未計價）` : ''}</div>
     <div class="l2">${fmtLocal(t.sub)} <small>≈ ${fmtTWD(t.sub * rate())}</small></div>`;
   $('#toOrderBtn').disabled = t.count === 0;
+  const selBtn = $('#catTabs .sel-filter');
+  if (selBtn) selBtn.textContent = `已選 (${t.count})`;
 }
 function refreshItem(id) {
+  const hadSelBtn = !!$('#catTabs .sel-filter');
+  const count = calc().count;
+  if (state.onlySelected || (count > 0) !== hadSelBtn) {
+    const y = window.scrollY;
+    renderMenu({ animate: false });
+    window.scrollTo(0, y);
+    return;
+  }
   const el = document.querySelector(`[data-item="${CSS.escape(id)}"]`);
   const it = itemById(id);
   if (el && it) el.outerHTML = itemHtml(it);
@@ -711,7 +762,7 @@ function renderStaff() {
       <span class="val">${fmtLocal(t.sub)}<small>≈ ${fmtTWD(t.sub * rate())}</small></span></div>
     ${t.tip > 0 ? `<div class="s-tip">含 ${state.tipPct}% 小費：${fmtLocal(t.total)}（≈ ${fmtTWD(t.total * rate())}）</div>` : ''}
     <div class="phrases">
-      ${c.phrases.map(ph => `<button class="phrase" data-act="say" data-say="${esc(ph.p)}"><div class="txt"><div class="k">${esc(ph.k)}</div><div class="p">${esc(ph.p)}</div></div><span class="speaker">${ICON.speaker}</span></button>`).join('')}
+      ${c.phrases.map(ph => `<button class="phrase" data-act="say" data-say="${esc(ph.p)}"><div class="phrase-top"><span class="k">${esc(ph.k)}</span><span class="speaker">${ICON.speaker}</span></div><div class="p">${esc(ph.p)}</div></button>`).join('')}
     </div>`;
 }
 
@@ -801,7 +852,7 @@ function openPriceEditor(id) {
 }
 
 /* ======================= Lightbox ======================= */
-function openLightbox() { state.lb = { idx: 0, zoom: 1 }; $('#lightbox').classList.remove('hidden'); renderLightbox(); }
+function openLightbox(startIdx = 0) { state.lb = { idx: startIdx, zoom: 1 }; $('#lightbox').classList.remove('hidden'); renderLightbox(); }
 function renderLightbox() {
   const n = state.images.length; const stage = $('#lbStage');
   $('#lbBottom').classList.toggle('hidden', !n);
@@ -830,7 +881,9 @@ function clearPasscode(silent) {
 
 /* ======================= Actions ======================= */
 const actions = {
-  openCountry, openSettings, openAddPages, closeSheet, startTranslate, openLightbox,
+  openCountry, openSettings, openAddPages, closeSheet, startTranslate,
+  openLightbox: () => openLightbox(0),
+  previewImg: el => openLightbox(Number(el.dataset.idx) || 0),
   pickCamera: () => { state.appendMode = false; if (state.images.length >= MAX_IMAGES) return toast(`最多 ${MAX_IMAGES} 張照片`); $('#camInput').click(); },
   pickGallery: () => { state.appendMode = false; if (state.images.length >= MAX_IMAGES) return toast(`最多 ${MAX_IMAGES} 張照片`); $('#galInput').click(); },
   appendCamera: () => { state.appendMode = true; $('#camInput').click(); },
@@ -853,8 +906,18 @@ const actions = {
   inc: el => changeQty(el.dataset.id, 1),
   dec: el => changeQty(el.dataset.id, -1),
   jumpCat: el => {
-    $('#catTabs')?.querySelectorAll('.cat-tab').forEach(b => b.classList.toggle('on', b === el));
-    document.getElementById(el.dataset.target)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const target = el.dataset.target;
+    if (state.onlySelected) {
+      state.onlySelected = false;
+      renderMenu({ animate: false });
+    }
+    setActiveCatTab(target);
+    document.getElementById(target)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  },
+  toggleOnlySelected: () => {
+    state.onlySelected = !state.onlySelected;
+    renderMenu({ animate: false });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   },
   removeItem: el => { delete state.qty[el.dataset.id]; saveSession(); renderOrder(); },
   editPrice: el => openPriceEditor(el.dataset.id),

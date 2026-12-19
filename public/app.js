@@ -320,7 +320,6 @@ async function runPool(items, limit, fn) {
 function mergeMenus(pages) {
   const merged = {
     restaurantNameOriginal: null,
-    restaurantNameZh: null,
     currency: null,
     currencySymbol: null,
     serviceChargeNote: null,
@@ -331,7 +330,6 @@ function mergeMenus(pages) {
 
   for (const p of pages) {
     merged.restaurantNameOriginal ||= p.restaurantNameOriginal || null;
-    merged.restaurantNameZh ||= p.restaurantNameZh || null;
     merged.currency ||= p.currency || null;
     merged.currencySymbol ||= p.currencySymbol || null;
     merged.serviceChargeNote ||= p.serviceChargeNote || null;
@@ -451,7 +449,6 @@ function appendToMenu(pages) {
 
   for (const p of pages) {
     m.restaurantNameOriginal ||= p.restaurantNameOriginal || null;
-    m.restaurantNameZh ||= p.restaurantNameZh || null;
     m.serviceChargeNote ||= p.serviceChargeNote || null;
     for (const raw of p.items || []) {
       const orig = raw.originalName || '';
@@ -488,7 +485,6 @@ function acceptMenu(data) {
   if (!items.length) { toast('沒有辨識到菜色，請靠近一點、光線充足後重拍', 4000); return; }
   state.menu = {
     restaurantNameOriginal: data.restaurantNameOriginal || null,
-    restaurantNameZh: data.restaurantNameZh || null,
     currency: data.currency || C().currency,
     currencySymbol: data.currencySymbol || C().symbol,
     serviceChargeNote: data.serviceChargeNote || null,
@@ -562,8 +558,8 @@ function renderCatTabs(entries) {
 function renderMenu({ animate = true } = {}) {
   const m = state.menu;
   if (!m) { show('home'); return; }
-  $('#menuTitle').textContent = m.restaurantNameOriginal || m.restaurantNameZh || '翻譯菜單';
-  $('#menuSub').textContent = m.restaurantNameOriginal && m.restaurantNameZh ? m.restaurantNameZh : `${C().name} · ${m.items.length} 道`;
+  $('#menuTitle').textContent = m.restaurantNameOriginal || '翻譯菜單';
+  $('#menuSub').textContent = `${C().name} · ${m.items.length} 道`;
 
   if (state.onlySelected && !calc().count) state.onlySelected = false;
   const allGroups = new Map();
@@ -584,7 +580,6 @@ function renderMenu({ animate = true } = {}) {
         <div class="stamp"><b>翻譯完成</b><span>OK</span></div>
         <div class="rest-head">
           <h2>${esc(m.restaurantNameOriginal || '本日菜單')}</h2>
-          ${m.restaurantNameZh ? `<p>${esc(m.restaurantNameZh)}</p>` : ''}
         </div>
         <div class="ornament"><span>❦</span></div>
         ${m.serviceChargeNote ? `<p class="svc-note">⚜ ${esc(m.serviceChargeNote)}</p>` : ''}

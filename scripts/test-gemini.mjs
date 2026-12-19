@@ -94,12 +94,11 @@ for (const f of files) {
 console.log(`   共 ${images.length} 張（平行逐張送出）｜國家 ${country}｜thinkingLevel=${getThinkingLevel() ?? '(不送)'}｜模型 ${getModels().join(', ')}\n`);
 
 function mergePages(pages) {
-  const merged = { restaurantNameOriginal: null, restaurantNameZh: null, currency: c.currency, currencySymbol: c.symbol, serviceChargeNote: null, items: [] };
+  const merged = { restaurantNameOriginal: null, currency: c.currency, currencySymbol: c.symbol, serviceChargeNote: null, items: [] };
   const seen = new Map();
   const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
   for (const p of pages) {
     merged.restaurantNameOriginal ||= p.restaurantNameOriginal || null;
-    merged.restaurantNameZh ||= p.restaurantNameZh || null;
     merged.currency = p.currency || merged.currency;
     merged.currencySymbol = p.currencySymbol || merged.currencySymbol;
     merged.serviceChargeNote ||= p.serviceChargeNote || null;
@@ -119,7 +118,7 @@ function mergePages(pages) {
 }
 
 function summarize(n) {
-  console.log(`   餐廳：${n.restaurantNameOriginal ?? '—'} / ${n.restaurantNameZh ?? '—'}｜幣別 ${n.currency}｜服務費 ${n.serviceChargeNote ?? '—'}`);
+  console.log(`   餐廳：${n.restaurantNameOriginal ?? '—'}｜幣別 ${n.currency}｜服務費 ${n.serviceChargeNote ?? '—'}`);
   console.log(`   品項 ${n.items.length} 個${n.items.length ? '，前 8 個：' : ''}`);
   for (const it of n.items.slice(0, 8)) {
     console.log(`     · [${it.category}] ${it.originalName} → ${it.translatedName}  ${it.price ?? '價格未顯示'}`);

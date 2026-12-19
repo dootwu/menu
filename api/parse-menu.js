@@ -31,14 +31,13 @@ export const COUNTRY = {
 };
 
 const ITEM_FIELDS = ['c', 'o', 't', 'd', 'p'];
-const TOP_FIELDS = ['ro', 'rz', 'cu', 'cs', 'sc', 'it'];
+const TOP_FIELDS = ['ro', 'cu', 'cs', 'sc', 'it'];
 
 // 送給 Gemini 用極短 key 省輸出 token 與時間，normalize() 再轉回完整欄位名
 const RESPONSE_SCHEMA = {
   type: 'OBJECT',
   properties: {
     ro: { type: 'STRING', nullable: true },
-    rz: { type: 'STRING', nullable: true },
     cu: { type: 'STRING' },
     cs: { type: 'STRING' },
     sc: { type: 'STRING', nullable: true },
@@ -67,8 +66,7 @@ function buildPrompt(c) {
 
 請由上到下逐行完整辨識並列出照片中每一道可點的餐點與飲料，絕對不可省略、跳過或摘要。
 只輸出精簡 JSON，欄位對照如下：
-- ro：餐廳原文名稱（看不到填 null）
-- rz：餐廳繁中名稱（沒有填 null）
+- ro：餐廳原文名稱（看不到填 null，不要翻譯）
 - cu：幣別代碼（預設 ${c.currency}）
 - cs：幣別符號（預設 ${c.symbol}）
 - sc：服務費／小費規定繁中簡述（沒有填 null）
@@ -255,7 +253,6 @@ export function normalize(raw, c) {
   const items = Array.isArray(raw?.it) ? raw.it : [];
   return {
     restaurantNameOriginal: cleanStr(raw?.ro),
-    restaurantNameZh: cleanStr(raw?.rz),
     currency: cleanStr(raw?.cu) || c.currency,
     currencySymbol: cleanStr(raw?.cs) || c.symbol,
     serviceChargeNote: cleanStr(raw?.sc),

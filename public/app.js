@@ -92,6 +92,7 @@ const state = {
   images: LS.get('ms.images', []),     // [{ id, dataUrl }]
   menu: null, qty: {}, overrides: {}, tipPct: 10,
   tipCustomMode: false,
+  staffChecked: {},
   passcode: LS.get('ms.passcode', ''),
   appendMode: false,
   lb: { idx: 0, zoom: 1 },
@@ -354,42 +355,87 @@ async function translateBatch(imgList, { append = false } = {}) {
   if (!isAuthed()) { toast('請先輸入通行碼'); openSettings(); return; }
   const total = imgList.length;
   const loadingText = $('#loadingText');
+  const bg = $('#bgProgress');
   loadingText.textContent = total > 1 ? `正在預處理並翻譯 ${total} 張菜單…` : '辨識與翻譯菜單中，約需 4–12 秒';
   showLoading(true);
+  let openedEarly = false;
+  let okCount = 0;
+  let errCount = 0;
+  let firstErr = null;
+  const okPages = [];
+
   try {
     const payloads = await Promise.all(imgList.map(im => toAiBase64(im.dataUrl)));
-    let finished = 0;
-    const settled = await runPool(payloads, MAX_CONCURRENCY, async (b64) => {
-      const r = await parseSinglePage(b64);
-      finished++;
-      if (total > 1) loadingText.textContent = `辨識與翻譯菜單中（已完成 ${finished} / ${total} 張）…`;
-      return r;
+    let remaining = total;
+
+    const updateBg = () => {
+      if (!openedEarly) return;
+      if (remaining > 0) {
+        bg.textContent = `其餘 ${remaining} / ${total} 頁翻譯中，完成會自動接在下方…`;
+        bg.classList.remove('hidden');
+      } else {
+        bg.classList.add('hidden');
+      }
+    };
+
+    await runPool(payloads, MAX_CONCURRENCY, async (b64) => {
+      try {
+        const page = await parseSinglePage(b64);
+        okCount++;
+        remaining--;
+        if (!append && total > 1) {
+          if (!openedEarly) {
+            openedEarly = true;
+            showLoading(false);
+            acceptMenu(page);
+            updateBg();
+          } else if (state.menu) {
+            const y = window.scrollY;
+            appendToMenu([page]);
+            saveSession();
+            if (state.screen === 'menu') {
+              renderMenu({ animate: false });
+              window.scrollTo(0, y);
+            }
+            updateBg();
+          }
+        } else {
+          okPages.push(page);
+          if (total > 1) loadingText.textContent = `辨識與翻譯菜單中（已完成 ${okCount + errCount} / ${total} 張）…`;
+        }
+      } catch (err) {
+        errCount++;
+        remaining--;
+        if (!firstErr) firstErr = err;
+        updateBg();
+      }
     });
 
-    const okPages = settled.filter(r => r.status === 'fulfilled').map(r => r.value);
-    const errs = settled.filter(r => r.status === 'rejected').map(r => r.reason);
-
-    if (!okPages.length) {
-      const first = errs[0];
-      if (first?.status === 401) { clearPasscode(true); throw new Error(first.message || '通行碼錯誤，請重新輸入'); }
-      throw first || new Error('翻譯失敗，請稍後再試');
+    bg.classList.add('hidden');
+    if (!okCount) {
+      if (firstErr?.status === 401) { clearPasscode(true); throw new Error(firstErr.message || '通行碼錯誤，請重新輸入'); }
+      throw firstErr || new Error('翻譯失敗，請稍後再試');
     }
 
     if (append && state.menu) {
       const added = appendToMenu(okPages);
       state.images = state.images.concat(imgList);
-      saveImages(); saveSession(); renderMenu();
+      saveImages(); saveSession(); renderMenu({ animate: false });
       toast(added ? `已追加 ${added} 道新菜色` : '沒有偵測到新的菜色（重複品項已略過）', 3200);
-    } else {
+    } else if (!openedEarly) {
       const merged = okPages.length === 1 ? okPages[0] : mergeMenus(okPages);
       acceptMenu(merged);
+    } else if (!errCount) {
+      toast(`全部 ${total} 頁翻譯完成！`, 2600);
     }
-    if (errs.length) {
-      toast(`已完成 ${okPages.length} / ${total} 張（有 ${errs.length} 張辨識失敗）`, 4500);
+
+    if (errCount) {
+      toast(`已完成 ${okCount} / ${total} 張（有 ${errCount} 張辨識失敗）`, 4500);
     }
   } catch (err) {
     toast(err.message && !/Failed to fetch|NetworkError|Load failed/i.test(err.message) ? err.message : '網路連線失敗，請稍後再試', 4000);
   } finally {
+    bg.classList.add('hidden');
     showLoading(false);
   }
 }
@@ -483,7 +529,7 @@ function itemHtml(it) {
   </div>`;
 }
 
-function renderMenu() {
+function renderMenu({ animate = true } = {}) {
   const m = state.menu;
   if (!m) { show('home'); return; }
   $('#menuTitle').textContent = m.restaurantNameOriginal || m.restaurantNameZh || '翻譯菜單';
@@ -503,7 +549,7 @@ function renderMenu() {
   const body = entries.map(([cat, items], i) => `<div class="cat" id="cat-${i}">${esc(cat)}</div>${items.map(itemHtml).join('')}`).join('');
 
   $('#menuBody').innerHTML = `
-    <div class="scroll">
+    <div class="scroll${animate ? '' : ' no-anim'}">
       <div class="rod top"></div>
       <div class="paper">
         <div class="stamp"><b>翻譯完成</b><span>OK</span></div>
@@ -643,8 +689,13 @@ function renderStaff() {
   const c = C(); const items = selectedItems(); const t = calc();
   const lines = items.map(it => {
     const q = state.qty[it.id]; const name = it.originalName || it.translatedName;
-    return `<div class="s-line"><span class="q">${q} ×</span>
-      <div class="nm">${esc(name)}<div class="zhs">${esc(it.translatedName)}</div></div>
+    const chk = !!state.staffChecked[it.id];
+    return `<div class="s-line${chk ? ' checked' : ''}">
+      <button class="s-pick" data-act="toggleStaffCheck" data-id="${esc(it.id)}" aria-pressed="${chk}">
+        <span class="s-chk" aria-hidden="true">✓</span>
+        <span class="q">${q} ×</span>
+        <div class="nm">${esc(name)}<div class="zhs">${esc(it.translatedName)}</div></div>
+      </button>
       <button class="speaker" data-act="say" data-say="${esc(q + ' ' + name)}" aria-label="朗讀">${ICON.speaker}</button></div>`;
   }).join('');
   const allText = items.map(it => `${state.qty[it.id]} ${it.originalName || it.translatedName}`).join('. ');
@@ -796,7 +847,7 @@ const actions = {
   resetRates: () => { state.rates = defaultRates(); LS.set('ms.rates', state.rates); openSettings(); renderCurrent(); toast('已恢復預設匯率'); },
   newMenu: () => {
     if (calc().count && !confirm('目前的點餐內容會被清除，確定要拍新菜單嗎？')) return;
-    state.menu = null; state.qty = {}; state.overrides = {}; state.images = [];
+    state.menu = null; state.qty = {}; state.overrides = {}; state.images = []; state.staffChecked = {};
     saveSession(); saveImages(); show('home');
   },
   inc: el => changeQty(el.dataset.id, 1),
@@ -820,7 +871,12 @@ const actions = {
   backToMenu: () => show('menu'),
   toStaff: () => { if (calc().count) show('staff'); },
   backToOrder: () => { try { speechSynthesis.cancel(); } catch {} show('order'); },
-  clearOrder: () => { if (!confirm('確定要清空所有已選餐點嗎？')) return; state.qty = {}; saveSession(); show('menu'); },
+  clearOrder: () => { if (!confirm('確定要清空所有已選餐點嗎？')) return; state.qty = {}; state.staffChecked = {}; saveSession(); show('menu'); },
+  toggleStaffCheck: el => {
+    const id = el.dataset.id;
+    state.staffChecked[id] = !state.staffChecked[id];
+    renderStaff();
+  },
   peopleInc: () => { state.people = Math.min(50, state.people + 1); LS.set('ms.people', state.people); renderOrder(); },
   peopleDec: () => { state.people = Math.max(1, state.people - 1); LS.set('ms.people', state.people); renderOrder(); },
   say: el => speak(el.dataset.say),
@@ -855,3 +911,4 @@ document.addEventListener('keydown', e => {
 
 /* ======================= Boot ======================= */
 show(state.menu ? 'menu' : 'home');
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

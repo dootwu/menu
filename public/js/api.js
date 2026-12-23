@@ -56,7 +56,7 @@ export async function toAiBase64(dataUrl) {
   return cv.toDataURL('image/jpeg', JPEG_QUALITY).split(',')[1];
 }
 
-export async function parseSinglePage(base64, country) {
+export async function parseSinglePage(base64, country, signal) {
   const res = await fetch('/api/parse-menu', {
     method: 'POST',
     credentials: 'same-origin',
@@ -65,6 +65,7 @@ export async function parseSinglePage(base64, country) {
       country,
       image: { mimeType: 'image/jpeg', data: base64 },
     }),
+    signal,
   });
   let data = null;
   try { data = await res.json(); } catch {}

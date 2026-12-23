@@ -202,6 +202,41 @@ async function handleFiles(list) {
   renderHome();
 }
 
+let activeTranslateCtrl = null;
+let loadingTimerId = null;
+
+function setLoadingStep(step) {
+  document.querySelectorAll('#loadSteps li').forEach((li) => {
+    const n = Number(li.dataset.step);
+    li.classList.toggle('done', n < step);
+    li.classList.toggle('active', n === step);
+  });
+}
+
+function startLoadingTimer() {
+  stopLoadingTimer();
+  const started = Date.now();
+  const timerEl = $('#loadingTimer');
+  const textEl = $('#loadingText');
+  let hedgedHint = false;
+  if (timerEl) timerEl.textContent = '已處理 0 秒';
+  loadingTimerId = setInterval(() => {
+    const sec = Math.floor((Date.now() - started) / 1000);
+    if (timerEl) timerEl.textContent = `已處理 ${sec} 秒`;
+    if (sec >= 15 && !hedgedHint && textEl) {
+      hedgedHint = true;
+      textEl.textContent = '菜單內容較多，已啟動備援模型加速中…';
+    }
+  }, 1000);
+}
+
+function stopLoadingTimer() {
+  if (loadingTimerId) {
+    clearInterval(loadingTimerId);
+    loadingTimerId = null;
+  }
+}
+
 async function translateBatch(imgList, { append = false, isRetry = false } = {}) {
   if (!imgList.length) return;
   if (!isAuthed()) { toast('請先使用 Google 帳號登入'); show('home'); return; }
@@ -209,8 +244,13 @@ async function translateBatch(imgList, { append = false, isRetry = false } = {})
   const total = imgList.length;
   const loadingText = $('#loadingText');
   const bg = $('#bgProgress');
-  loadingText.textContent = total > 1 ? `正在預處理並翻譯 ${total} 張菜單…` : '辨識與翻譯菜單中，約需 4–12 秒';
+  const ctrl = new AbortController();
+  activeTranslateCtrl = ctrl;
+
+  loadingText.textContent = total > 1 ? `正在優化並準備翻譯 ${total} 張菜單…` : '正在優化菜單照片…';
+  setLoadingStep(1);
   showLoading(true);
+  startLoadingTimer();
   if (!isRetry && !append) state.failedPages = [];
 
   let openedEarly = false;
@@ -223,6 +263,10 @@ async function translateBatch(imgList, { append = false, isRetry = false } = {})
 
   try {
     const payloads = await Promise.all(imgList.map((im) => toAiBase64(im.dataUrl)));
+    if (ctrl.signal.aborted) return;
+
+    setLoadingStep(2);
+    loadingText.textContent = total > 1 ? `AI 辨識翻譯中（0 / ${total} 張）…` : 'AI 辨識菜名與價格中，約需 4–12 秒';
     let remaining = total;
 
     const updateBg = () => {
@@ -236,14 +280,18 @@ async function translateBatch(imgList, { append = false, isRetry = false } = {})
     };
 
     await runPool(payloads, MAX_CONCURRENCY, async (b64, idx) => {
+      if (ctrl.signal.aborted) return;
       try {
-        const page = await parseSinglePage(b64, state.country);
+        const page = await parseSinglePage(b64, state.country, ctrl.signal);
+        if (ctrl.signal.aborted) return;
         okCount++;
         okImgs.push(imgList[idx]);
         remaining--;
         if (!append && total > 1) {
           if (!openedEarly) {
             openedEarly = true;
+            setLoadingStep(3);
+            stopLoadingTimer();
             showLoading(false);
             acceptMenu(page);
             updateBg();
@@ -259,9 +307,10 @@ async function translateBatch(imgList, { append = false, isRetry = false } = {})
           }
         } else {
           okPages.push(page);
-          if (total > 1) loadingText.textContent = `辨識與翻譯菜單中（已完成 ${okCount + errCount} / ${total} 張）…`;
+          if (total > 1) loadingText.textContent = `AI 辨識翻譯中（已完成 ${okCount + errCount} / ${total} 張）…`;
         }
       } catch (err) {
+        if (err?.name === 'AbortError' || ctrl.signal.aborted) return;
         errCount++;
         failedImgs.push(imgList[idx]);
         remaining--;
@@ -271,6 +320,8 @@ async function translateBatch(imgList, { append = false, isRetry = false } = {})
     });
 
     bg.classList.add('hidden');
+    if (ctrl.signal.aborted) return;
+
     if (!okCount) {
       if (firstErr?.status === 401) {
         clearLocalUser();
@@ -280,6 +331,7 @@ async function translateBatch(imgList, { append = false, isRetry = false } = {})
       throw firstErr || new Error('翻譯失敗，請稍後再試');
     }
 
+    setLoadingStep(3);
     state.failedPages = failedImgs;
 
     if (append && state.menu) {
@@ -303,9 +355,12 @@ async function translateBatch(imgList, { append = false, isRetry = false } = {})
       toast(`已完成 ${okCount} / ${total} 張（有 ${errCount} 張辨識失敗，可點上方按鈕重試）`, 4500);
     }
   } catch (err) {
+    if (err?.name === 'AbortError' || ctrl.signal.aborted) return;
     toast(err.message && !/Failed to fetch|NetworkError|Load failed/i.test(err.message) ? err.message : '網路連線失敗，請稍後再試', 4000);
     if (state.screen === 'menu') renderMenu({ animate: false });
   } finally {
+    if (activeTranslateCtrl === ctrl) activeTranslateCtrl = null;
+    stopLoadingTimer();
     bg.classList.add('hidden');
     showLoading(false);
   }
@@ -923,6 +978,13 @@ function openHistoryDetail(id) {
 /* ======================= Actions ======================= */
 const actions = {
   openCountry, openHistory, openSettings, openAddPages, closeSheet, startTranslate, retryFailed,
+  cancelTranslate: () => {
+    if (activeTranslateCtrl) activeTranslateCtrl.abort();
+    stopLoadingTimer();
+    $('#bgProgress').classList.add('hidden');
+    showLoading(false);
+    toast('已取消翻譯');
+  },
   openHistoryDetail: (el) => openHistoryDetail(el.dataset.id),
   deleteHistory: (el) => { deleteHistoryRecord(el.dataset.id); toast('已刪除紀錄'); openHistory(); },
   exportHistoryReceipt: (el) => { const rec = loadHistory().find((r) => r.id === el.dataset.id); handleExportReceipt(rec); },

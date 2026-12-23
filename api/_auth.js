@@ -27,7 +27,10 @@ export function getAllowedEmails() {
   return new Set(
     String(process.env.ALLOWED_EMAILS || '')
       .split(/[\s,;]+/)
-      .map((s) => s.trim().toLowerCase())
+      .map((s) => {
+        const v = s.trim().toLowerCase();
+        return v && !v.includes('@') ? `${v}@gmail.com` : v;
+      })
       .filter(Boolean),
   );
 }

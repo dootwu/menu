@@ -28,7 +28,7 @@ const RETRY_DELAY_MS = 1_200; // 503/429 後隔多久換下一個
 const MIN_START_MS = 4_000;   // 剩餘時間不到這個就不再發新請求
 
 export const COUNTRY = {
-  EN: { zh: '英文（通用）', name: 'English', language: 'English', currency: 'USD', symbol: '$' },
+  US: { zh: '美國', name: 'United States', language: 'English', currency: 'USD', symbol: '$' },
   CZ: { zh: '捷克', name: 'Czech Republic', language: 'Czech', currency: 'CZK', symbol: 'Kč' },
   AT: { zh: '奧地利', name: 'Austria', language: 'German (Austrian)', currency: 'EUR', symbol: '€' },
   DE: { zh: '德國', name: 'Germany', language: 'German', currency: 'EUR', symbol: '€' },
@@ -68,17 +68,21 @@ const RESPONSE_SCHEMA = {
 };
 
 function buildPrompt(c) {
-  return `你是歐洲餐廳菜單翻譯助理。這是一張位於${c.zh}（${c.name}）的餐廳菜單照片，主要語言為 ${c.language}（也可能包含英文或其他外文）。幣別請優先以菜單上實際標示的為主；若菜單未標示幣別，預設使用 ${c.currency}（${c.symbol}）。
+  return `你是餐廳菜單翻譯助理。請以這張菜單照片的**實際內容**為準，自動辨識菜單的真實語言、菜名與幣別（使用者目前選擇的參考國家為「${c.zh} / ${c.name}」，僅在菜單完全無法判斷幣別時作為最後預設）。
+
+重要幣別判斷規則：
+- 優先採用菜單上實際標示的貨幣符號或代碼（如 € / EUR、$ / USD、Kč / CZK、Ft / HUF、£ / GBP 等）。
+- 若菜單沒印幣別符號，請依菜名語言與價格量級推斷：例如匈牙利文且價格多為數百至數千 → HUF（Ft）；捷克文且價格多為數十至數百 → CZK（Kč）；德文／義文且價格多為個位至十位數 → EUR（€）；完全無法判斷時才使用預設 ${c.currency}（${c.symbol}）。
 
 請由上到下逐行完整辨識並列出照片中每一道可點的餐點與飲料，絕對不可省略、跳過或摘要。
 只輸出精簡 JSON，欄位對照如下：
 - ro：餐廳原文名稱（看不到填 null，不要翻譯）
-- cu：幣別代碼（預設 ${c.currency}）
-- cs：幣別符號（預設 ${c.symbol}）
+- cu：實際幣別代碼（如 EUR / HUF / CZK / USD / GBP；真的無法判斷才填 ${c.currency}）
+- cs：實際幣別符號（如 € / Ft / Kč / $ / £；真的無法判斷才填 ${c.symbol}）
 - sc：服務費／小費規定繁中簡述（沒有填 null）
 - it：餐點陣列（完整保留每一道），每項包含：
   - c：繁體中文分類（如：前菜、主菜、湯品、甜點、飲料、啤酒）
-  - o：原文菜名與份量（保留變音符號）
+  - o：原文菜名與份量（完整保留菜單原文與變音符號，不要翻譯）
   - t：簡短繁體中文菜名
   - d：20 字內繁體中文簡述主要食材、作法或口味（不重複菜名）
   - p：純數字價格（看不清楚填 null）`;

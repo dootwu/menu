@@ -14,7 +14,11 @@ import {
   loadSavedSession,
   saveSession as persistSession,
   saveImages as persistImages,
+  loadHistory,
+  upsertHistoryRecord,
+  deleteHistoryRecord,
 } from './js/storage.js';
+import { exportReceiptPng } from './js/receipt.js';
 import {
   compress,
   toAiBase64,
@@ -27,11 +31,12 @@ import {
 
 /* ======================= State ======================= */
 const state = {
-  country: COUNTRIES[LS.get('ms.country', 'EN')] ? LS.get('ms.country', 'EN') : 'EN',
+  country: COUNTRIES[LS.get('ms.country', 'US')] ? LS.get('ms.country', 'US') : 'US',
   rates: Object.assign(defaultRates(), LS.get('ms.currencyRates', {})),
   people: LS.get('ms.people', 5),
   images: LS.get('ms.images', []), // [{ id, dataUrl }]
   menu: null,
+  sessionId: null,
   qty: {},
   overrides: {},
   tipPct: 10,
@@ -67,15 +72,21 @@ const rateOf = (code) => {
 const rate = () => rateOf(activeCurrency());
 const uid = () => Math.random().toString(36).slice(2, 10);
 
-function fmtLocal(n) {
-  const code = activeCurrency();
-  const info = curInfo(code);
-  const sym = activeSymbol();
-  const d = info ? info.decimals : (['USD', 'EUR', 'GBP', 'CHF'].includes(code) ? 2 : 0);
+function fmtLocalBy(n, code, symbol) {
+  const cur = String(code || 'USD').toUpperCase();
+  const info = curInfo(cur);
+  const sym = symbol || info?.symbol || cur;
+  const d = info ? info.decimals : (['USD', 'EUR', 'GBP', 'CHF'].includes(cur) ? 2 : 0);
   const s = new Intl.NumberFormat('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }).format(n);
   return info?.prefix || ['$', '€', '£', '¥'].includes(sym) ? `${sym}${s}` : `${s} ${sym}`;
 }
+function fmtLocal(n) { return fmtLocalBy(n, activeCurrency(), activeSymbol()); }
 const fmtTWD = (n) => 'NT$' + Math.round(n).toLocaleString('en-US');
+function fmtShortDate(ts) {
+  const d = new Date(ts || Date.now());
+  const pad = (x) => String(x).padStart(2, '0');
+  return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 const priceOf = (it) => (Object.prototype.hasOwnProperty.call(state.overrides, it.id) ? state.overrides[it.id] : it.price);
 const itemById = (id) => state.menu?.items.find((i) => i.id === id);
@@ -356,6 +367,7 @@ function acceptMenu(data) {
     serviceChargeNote: data.serviceChargeNote || null,
     items,
   };
+  state.sessionId = `ord-${Date.now()}-${uid()}`;
   state.qty = {};
   state.overrides = {};
   state.onlySelected = false;
@@ -522,6 +534,8 @@ function renderOrder() {
   const t = calc();
   const body = $('#orderBody');
   $('#toStaffBtn').disabled = !items.length;
+  const saveBtn = $('#saveReceiptBtn');
+  if (saveBtn) saveBtn.disabled = !items.length;
   if (!items.length) {
     body.innerHTML = `<div class="empty-state"><p>還沒有點任何餐點</p><button class="btn btn-secondary btn-sm" style="width:auto;margin:12px auto 0" data-act="backToMenu">回到菜單</button></div>`;
     return;
@@ -813,9 +827,102 @@ async function checkAuth() {
   }
 }
 
+function buildCurrentOrderRecord() {
+  const items = selectedItems();
+  if (!items.length) return null;
+  const t = calc();
+  const cur = activeCurrency();
+  const sym = activeSymbol();
+  const r = rate();
+  state.sessionId ||= `ord-${Date.now()}-${uid()}`;
+  return {
+    id: state.sessionId,
+    savedAt: Date.now(),
+    restaurantName: state.menu?.restaurantNameOriginal || '本日菜單',
+    currency: cur,
+    currencySymbol: sym,
+    rate: r,
+    people: Math.max(1, state.people),
+    tipPct: state.tipPct,
+    count: t.count,
+    sub: t.sub,
+    tip: t.tip,
+    total: t.total,
+    unpriced: t.unpriced,
+    items: items.map((it) => ({
+      translatedName: it.translatedName,
+      originalName: it.originalName,
+      qty: state.qty[it.id],
+      price: priceOf(it),
+    })),
+  };
+}
+
+function saveCurrentToHistory() {
+  const rec = buildCurrentOrderRecord();
+  if (rec) upsertHistoryRecord(rec);
+  return rec;
+}
+
+async function handleExportReceipt(rec) {
+  if (!rec) { toast('還沒有點餐內容'); return; }
+  try {
+    const mode = await exportReceiptPng(rec);
+    if (mode === 'downloaded') toast('已下載帳單圖片（PNG）');
+    else if (mode === 'shared') toast('已開啟分享帳單圖');
+  } catch (err) {
+    toast(err?.message || '產生帳單圖失敗');
+  }
+}
+
+function openHistory() {
+  const list = loadHistory();
+  if (!list.length) {
+    openSheet(`<h3>歷史點餐紀錄</h3>
+      <p class="muted" style="margin:8px 0 4px">目前還沒有紀錄。每次點「給店員看」、「存帳單圖」或拍「新菜單」時，會自動保存當次點餐明細（最多保留 20 筆）。</p>
+      <div class="sheet-actions"><button class="btn btn-secondary btn-sm" data-act="closeSheet">關閉</button></div>`);
+    return;
+  }
+  const rows = list.map((rec) => `
+    <button class="hist-row" data-act="openHistoryDetail" data-id="${esc(rec.id)}">
+      <div>
+        <div class="nm">${esc(rec.restaurantName)}</div>
+        <div class="meta">${fmtShortDate(rec.savedAt)} · ${rec.count} 份${rec.tipPct ? ` · 小費 ${rec.tipPct}%` : ''}</div>
+      </div>
+      <div class="amt">${fmtLocalBy(rec.total, rec.currency, rec.currencySymbol)}<small>≈ ${fmtTWD(rec.total * rec.rate)}</small></div>
+    </button>`).join('');
+  openSheet(`<h3>歷史點餐紀錄（${list.length}）</h3>
+    ${rows}
+    <div class="sheet-actions"><button class="btn btn-secondary btn-sm" data-act="closeSheet">關閉</button></div>`);
+}
+
+function openHistoryDetail(id) {
+  const rec = loadHistory().find((r) => r.id === id);
+  if (!rec) return openHistory();
+  const rows = (rec.items || []).map((it) => `
+    <div class="hist-item">
+      <div><b>${it.qty} ×</b> ${esc(it.translatedName)}${it.originalName ? `<span class="orig">${esc(it.originalName)}</span>` : ''}</div>
+      <div class="p">${it.price == null ? '未計價' : fmtLocalBy(it.price * it.qty, rec.currency, rec.currencySymbol)}</div>
+    </div>`).join('');
+  const per = rec.people > 1 ? ` · ${rec.people} 人平分約 ${fmtLocalBy(rec.total / rec.people, rec.currency, rec.currencySymbol)}` : '';
+  openSheet(`<h3>${esc(rec.restaurantName)}</h3>
+    <p class="muted" style="margin:0">${fmtShortDate(rec.savedAt)} · ${rec.count} 份${rec.tipPct ? ` · 小費 ${rec.tipPct}%` : ''}${per}</p>
+    <div class="hist-items">${rows}</div>
+    <p style="margin:12px 0 0;text-align:right;font-weight:700;color:var(--paper)">總計 ${fmtLocalBy(rec.total, rec.currency, rec.currencySymbol)} <span class="muted">（≈ ${fmtTWD(rec.total * rec.rate)}）</span></p>
+    <div class="sheet-actions">
+      <button class="btn btn-ghost btn-sm" style="width:auto" data-act="openHistory">返回</button>
+      <button class="btn btn-ghost btn-sm" style="width:auto;color:#E3B4BA" data-act="deleteHistory" data-id="${esc(rec.id)}">刪除</button>
+      <button class="btn btn-primary btn-sm" data-act="exportHistoryReceipt" data-id="${esc(rec.id)}">${ICON.download}存帳單圖</button>
+    </div>`);
+}
+
 /* ======================= Actions ======================= */
 const actions = {
-  openCountry, openSettings, openAddPages, closeSheet, startTranslate, retryFailed,
+  openCountry, openHistory, openSettings, openAddPages, closeSheet, startTranslate, retryFailed,
+  openHistoryDetail: (el) => openHistoryDetail(el.dataset.id),
+  deleteHistory: (el) => { deleteHistoryRecord(el.dataset.id); toast('已刪除紀錄'); openHistory(); },
+  exportHistoryReceipt: (el) => { const rec = loadHistory().find((r) => r.id === el.dataset.id); handleExportReceipt(rec); },
+  saveReceipt: () => { const rec = saveCurrentToHistory(); handleExportReceipt(rec); },
   dismissFailed: () => { state.failedPages = []; renderMenu({ animate: false }); },
   openLightbox: () => openLightbox(0),
   previewImg: (el) => openLightbox(Number(el.dataset.idx) || 0),
@@ -835,8 +942,12 @@ const actions = {
   },
   resetRates: () => { state.rates = defaultRates(); LS.set('ms.currencyRates', state.rates); openSettings(); renderCurrent(); toast('已恢復預設匯率'); },
   newMenu: () => {
-    if (calc().count && !confirm('目前的點餐內容會被清除，確定要拍新菜單嗎？')) return;
+    if (calc().count) {
+      if (!confirm('目前的點餐內容會被清除，確定要拍新菜單嗎？')) return;
+      saveCurrentToHistory();
+    }
     state.menu = null;
+    state.sessionId = null;
     state.qty = {};
     state.overrides = {};
     state.images = [];
@@ -877,7 +988,7 @@ const actions = {
   resetPrice: (el) => { delete state.overrides[el.dataset.id]; saveSession(); closeSheet(); renderCurrent(); },
   toOrder: () => { if (calc().count) show('order'); },
   backToMenu: () => show('menu'),
-  toStaff: () => { if (calc().count) show('staff'); },
+  toStaff: () => { if (calc().count) { saveCurrentToHistory(); show('staff'); } },
   backToOrder: () => { try { speechSynthesis.cancel(); } catch {} show('order'); },
   clearOrder: () => { if (!confirm('確定要清空所有已選餐點嗎？')) return; state.qty = {}; state.staffChecked = {}; saveSession(); show('menu'); },
   toggleStaffCheck: (el) => {

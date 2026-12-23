@@ -13,6 +13,7 @@ export function loadSavedSession() {
   if (s && s.menu && Array.isArray(s.menu.items)) {
     return {
       menu: s.menu,
+      sessionId: s.sessionId || null,
       qty: s.qty || {},
       overrides: s.overrides || {},
       tipPct: typeof s.tipPct === 'number' ? s.tipPct : 10,
@@ -25,6 +26,7 @@ export function saveSession(state) {
   if (state.menu) {
     LS.set('ms.session', {
       menu: state.menu,
+      sessionId: state.sessionId || null,
       qty: state.qty,
       overrides: state.overrides,
       tipPct: state.tipPct,
@@ -38,4 +40,30 @@ export function saveImages(images) {
   let imgs = images;
   while (imgs.length && !LS.set('ms.images', imgs)) imgs = imgs.slice(1);
   if (!imgs.length) LS.del('ms.images');
+}
+
+const HISTORY_KEY = 'ms.history';
+const MAX_HISTORY = 20;
+
+export function loadHistory() {
+  const list = LS.get(HISTORY_KEY, []);
+  return Array.isArray(list) ? list : [];
+}
+
+export function saveHistory(list) {
+  LS.set(HISTORY_KEY, list.slice(0, MAX_HISTORY));
+}
+
+export function upsertHistoryRecord(record) {
+  const list = loadHistory().filter((r) => r.id !== record.id);
+  list.unshift(record);
+  const trimmed = list.slice(0, MAX_HISTORY);
+  saveHistory(trimmed);
+  return trimmed;
+}
+
+export function deleteHistoryRecord(id) {
+  const next = loadHistory().filter((r) => r.id !== id);
+  saveHistory(next);
+  return next;
 }

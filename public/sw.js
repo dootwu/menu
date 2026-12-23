@@ -1,6 +1,6 @@
 // 極簡離線殼：線上優先拿最新版（確保部署即時生效），離線時自動用快取開啟已翻譯菜單與點餐頁。
-const CACHE = 'menu-shell-v3';
-const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/js/config.js', '/js/storage.js', '/js/api.js', '/manifest.json', '/icon.png'];
+const CACHE = 'menu-shell-v4';
+const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/js/config.js', '/js/storage.js', '/js/api.js', '/js/receipt.js', '/manifest.json', '/icon.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));

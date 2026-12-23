@@ -994,6 +994,22 @@ const actions = {
   backToMenu: () => show('menu'),
   toStaff: () => { if (calc().count) { saveCurrentToHistory(); show('staff'); } },
   backToOrder: () => { try { speechSynthesis.cancel(); } catch {} show('order'); },
+  finishMeal: () => {
+    if (!confirm('完成本次點餐並回首頁？\n（點餐明細已自動保存至歷史紀錄）')) return;
+    try { speechSynthesis.cancel(); } catch {}
+    saveCurrentToHistory();
+    state.menu = null;
+    state.sessionId = null;
+    state.qty = {};
+    state.overrides = {};
+    state.images = [];
+    state.staffChecked = {};
+    state.failedPages = [];
+    saveSession();
+    saveImages();
+    show('home');
+    toast('已保存至歷史點餐紀錄');
+  },
   clearOrder: () => { if (!confirm('確定要清空所有已選餐點嗎？')) return; state.qty = {}; state.staffChecked = {}; saveSession(); show('menu'); },
   toggleStaffCheck: (el) => {
     const id = el.dataset.id;

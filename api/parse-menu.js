@@ -70,9 +70,10 @@ const RESPONSE_SCHEMA = {
 function buildPrompt(c) {
   return `你是餐廳菜單翻譯助理。請以這張菜單照片的**實際內容**為準，自動辨識菜單的真實語言、菜名與幣別（使用者目前選擇的參考國家為「${c.zh} / ${c.name}」，僅在菜單完全無法判斷幣別時作為最後預設）。
 
-重要幣別判斷規則：
+重要幣別與數字格式規則：
 - 優先採用菜單上實際標示的貨幣符號或代碼（如 € / EUR、$ / USD、Kč / CZK、Ft / HUF、£ / GBP 等）。
 - 若菜單沒印幣別符號，請依菜名語言與價格量級推斷：例如匈牙利文且價格多為數百至數千 → HUF（Ft）；捷克文且價格多為數十至數百 → CZK（Kč）；德文／義文且價格多為個位至十位數 → EUR（€）；完全無法判斷時才使用預設 ${c.currency}（${c.symbol}）。
+- 千分位與小數點規則：歐洲菜單（特別是匈牙利 HUF、捷克 CZK）常使用點號「.」或空格當作千分位分隔符，例如 3.900、6.500、10.900、2 890 代表的是整數 3900、6500、10900、2890，絕對不是小數 3.9 或 10.9！只有歐元／美金／英鎊等幣別的小數點後兩位（如 12,50、12.50）才是小數。
 
 請由上到下逐行完整辨識並列出照片中每一道可點的餐點與飲料，絕對不可省略、跳過或摘要。
 只輸出精簡 JSON，欄位對照如下：
@@ -254,23 +255,30 @@ function cleanStr(v) {
 
 export function normalize(raw, c) {
   const items = Array.isArray(raw?.it) ? raw.it : [];
+  const currency = (cleanStr(raw?.cu) || c.currency).toUpperCase();
+  const currencySymbol = cleanStr(raw?.cs) || c.symbol;
   return {
     restaurantNameOriginal: cleanStr(raw?.ro),
-    currency: cleanStr(raw?.cu) || c.currency,
-    currencySymbol: cleanStr(raw?.cs) || c.symbol,
+    currency,
+    currencySymbol,
     serviceChargeNote: cleanStr(raw?.sc),
     items: items
       .filter((it) => cleanStr(it?.o) || cleanStr(it?.t))
       .map((it, i) => {
         const orig = cleanStr(it.o) || '';
         const trans = cleanStr(it.t) || orig;
+        let price = typeof it.p === 'number' && Number.isFinite(it.p) && it.p >= 0 ? it.p : null;
+        // 防呆：HUF 菜單常寫成 3.900 / 10.900，若模型誤判成小數 3.9 / 10.9（< 100 且非 0），還原為千位整數
+        if (currency === 'HUF' && price !== null && price > 0 && price < 100) {
+          price = Math.round(price * 1000);
+        }
         return {
           id: `item-${i + 1}`,
           category: cleanStr(it.c) || '其他',
           originalName: orig,
           translatedName: trans,
           description: cleanStr(it.d) || '',
-          price: typeof it.p === 'number' && Number.isFinite(it.p) && it.p >= 0 ? it.p : null,
+          price,
         };
       }),
   };

@@ -322,6 +322,10 @@ function appendToMenu(pages) {
   for (const p of pages) {
     m.restaurantNameOriginal ||= p.restaurantNameOriginal || null;
     m.serviceChargeNote ||= p.serviceChargeNote || null;
+    if (p.currency && m.currency?.toUpperCase() === C().currency && p.currency.toUpperCase() !== C().currency) {
+      m.currency = p.currency;
+      m.currencySymbol = p.currencySymbol || m.currencySymbol;
+    }
     for (const raw of p.items || []) {
       const orig = raw.originalName || '';
       const trans = raw.translatedName || orig;

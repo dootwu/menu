@@ -28,7 +28,7 @@ const RETRY_DELAY_MS = 1_200; // 503/429 後隔多久換下一個
 const MIN_START_MS = 4_000;   // 剩餘時間不到這個就不再發新請求
 
 export const COUNTRY = {
-  EN: { zh: '英文（歐洲通用）', name: 'English', language: 'English', currency: 'EUR', symbol: '€' },
+  EN: { zh: '英文（通用）', name: 'English', language: 'English', currency: 'USD', symbol: '$' },
   CZ: { zh: '捷克', name: 'Czech Republic', language: 'Czech', currency: 'CZK', symbol: 'Kč' },
   AT: { zh: '奧地利', name: 'Austria', language: 'German (Austrian)', currency: 'EUR', symbol: '€' },
   DE: { zh: '德國', name: 'Germany', language: 'German', currency: 'EUR', symbol: '€' },
@@ -68,7 +68,7 @@ const RESPONSE_SCHEMA = {
 };
 
 function buildPrompt(c) {
-  return `你是歐洲餐廳菜單翻譯助理。這是一張位於${c.zh}（${c.name}）的餐廳菜單照片，主要語言為 ${c.language}（也可能包含英文或其他外文），幣別 ${c.currency}（${c.symbol}）。
+  return `你是歐洲餐廳菜單翻譯助理。這是一張位於${c.zh}（${c.name}）的餐廳菜單照片，主要語言為 ${c.language}（也可能包含英文或其他外文）。幣別請優先以菜單上實際標示的為主；若菜單未標示幣別，預設使用 ${c.currency}（${c.symbol}）。
 
 請由上到下逐行完整辨識並列出照片中每一道可點的餐點與飲料，絕對不可省略、跳過或摘要。
 只輸出精簡 JSON，欄位對照如下：

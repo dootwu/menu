@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "vercel dev",
-    "check": "node --check api/_auth.js && node --check api/auth/[action].js && node --check api/parse-menu.js && node --check public/app.js && node --check public/sw.js && node --check scripts/test-gemini.mjs",
+    "check": "node --check api/_auth.js && node --check api/auth/[action].js && node --check api/parse-menu.js && node --check public/js/config.js && node --check public/js/storage.js && node --check public/js/api.js && node --check public/app.js && node --check public/sw.js && node --check scripts/test-gemini.mjs",
     "test:list": "node scripts/test-gemini.mjs --list",
     "test:models": "node scripts/test-gemini.mjs",
     "test:fallback": "node scripts/test-gemini.mjs --fallback",

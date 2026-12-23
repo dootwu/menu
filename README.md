@@ -1,4 +1,4 @@
-# Menu
+# [Menu](https://menu-d30sqqyvr-dotandys-projects.vercel.app)
 
 專為歐洲自由行設計的手機版菜單翻譯與點餐 PWA。
 拍下桌上的外文菜單，即可展開復古羊皮紙捲軸瀏覽繁體中文翻譯、換算台幣參考價、輕鬆點餐與多人分帳，並直接以高對比大字與當地語系朗讀給店員看。

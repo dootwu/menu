@@ -205,14 +205,6 @@ async function handleFiles(list) {
 let activeTranslateCtrl = null;
 let loadingTimerId = null;
 
-function setLoadingStep(step) {
-  document.querySelectorAll('#loadSteps li').forEach((li) => {
-    const n = Number(li.dataset.step);
-    li.classList.toggle('done', n < step);
-    li.classList.toggle('active', n === step);
-  });
-}
-
 function startLoadingTimer() {
   stopLoadingTimer();
   const started = Date.now();
@@ -248,7 +240,6 @@ async function translateBatch(imgList, { append = false, isRetry = false } = {})
   activeTranslateCtrl = ctrl;
 
   loadingText.textContent = total > 1 ? `正在優化並準備翻譯 ${total} 張菜單…` : '正在優化菜單照片…';
-  setLoadingStep(1);
   showLoading(true);
   startLoadingTimer();
   if (!isRetry && !append) state.failedPages = [];
@@ -265,7 +256,6 @@ async function translateBatch(imgList, { append = false, isRetry = false } = {})
     const payloads = await Promise.all(imgList.map((im) => toAiBase64(im.dataUrl)));
     if (ctrl.signal.aborted) return;
 
-    setLoadingStep(2);
     loadingText.textContent = total > 1 ? `AI 辨識翻譯中（0 / ${total} 張）…` : 'AI 辨識菜名與價格中，約需 4–12 秒';
     let remaining = total;
 
@@ -290,7 +280,6 @@ async function translateBatch(imgList, { append = false, isRetry = false } = {})
         if (!append && total > 1) {
           if (!openedEarly) {
             openedEarly = true;
-            setLoadingStep(3);
             stopLoadingTimer();
             showLoading(false);
             acceptMenu(page);
@@ -331,7 +320,6 @@ async function translateBatch(imgList, { append = false, isRetry = false } = {})
       throw firstErr || new Error('翻譯失敗，請稍後再試');
     }
 
-    setLoadingStep(3);
     state.failedPages = failedImgs;
 
     if (append && state.menu) {

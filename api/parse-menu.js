@@ -3,11 +3,15 @@
 // 只用 Node.js 內建 fetch 與 crypto，沒有其他 npm 依賴。
 // 環境變數：
 //   GEMINI_API_KEY          必填
-//   APP_PASSCODE            必填（通行密語，避免網址外流被刷額度）
+//   GOOGLE_CLIENT_ID        必填（Google OAuth Client ID）
+//   GOOGLE_CLIENT_SECRET    必填（Google OAuth Client Secret）
+//   ALLOWED_EMAILS          必填（白名單 Email，逗號分隔）
+//   SESSION_SECRET          必填（Cookie 簽章密鑰）
+//   SESSION_TTL_DAYS        選填，預設 30 天
 //   GEMINI_MODELS           選填，逗號分隔，依優先順序
 //   GEMINI_THINKING_LEVEL   選填，預設 "minimal"；填 "none" 則不送 thinkingConfig
 
-import { timingSafeEqual } from 'node:crypto';
+import { verifySession } from './_auth.js';
 
 export const DEFAULT_MODELS = [
   'gemini-3-flash-preview',
@@ -24,10 +28,12 @@ const RETRY_DELAY_MS = 1_200; // 503/429 後隔多久換下一個
 const MIN_START_MS = 4_000;   // 剩餘時間不到這個就不再發新請求
 
 export const COUNTRY = {
+  EN: { zh: '英文（歐洲通用）', name: 'English', language: 'English', currency: 'EUR', symbol: '€' },
   CZ: { zh: '捷克', name: 'Czech Republic', language: 'Czech', currency: 'CZK', symbol: 'Kč' },
   AT: { zh: '奧地利', name: 'Austria', language: 'German (Austrian)', currency: 'EUR', symbol: '€' },
   DE: { zh: '德國', name: 'Germany', language: 'German', currency: 'EUR', symbol: '€' },
   HU: { zh: '匈牙利', name: 'Hungary', language: 'Hungarian', currency: 'HUF', symbol: 'Ft' },
+  IT: { zh: '義大利', name: 'Italy', language: 'Italian', currency: 'EUR', symbol: '€' },
 };
 
 const ITEM_FIELDS = ['c', 'o', 't', 'd', 'p'];
@@ -62,7 +68,7 @@ const RESPONSE_SCHEMA = {
 };
 
 function buildPrompt(c) {
-  return `你是歐洲餐廳菜單翻譯助理。這是一張位於${c.zh}（${c.name}）的餐廳菜單照片，語言為 ${c.language}，幣別 ${c.currency}（${c.symbol}）。
+  return `你是歐洲餐廳菜單翻譯助理。這是一張位於${c.zh}（${c.name}）的餐廳菜單照片，主要語言為 ${c.language}（也可能包含英文或其他外文），幣別 ${c.currency}（${c.symbol}）。
 
 請由上到下逐行完整辨識並列出照片中每一道可點的餐點與飲料，絕對不可省略、跳過或摘要。
 只輸出精簡 JSON，欄位對照如下：
@@ -236,13 +242,6 @@ function sendJson(res, status, body) {
   res.status(status).json(body);
 }
 
-function verifyPasscode(input, expected) {
-  if (typeof input !== 'string' || !input) return false;
-  const a = Buffer.from(input);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
 function cleanStr(v) {
   if (typeof v !== 'string') return null;
   const s = v.trim();
@@ -281,21 +280,28 @@ export default async function handler(req, res) {
     return sendJson(res, 405, { error: 'Method Not Allowed' });
   }
 
-  const { GEMINI_API_KEY, APP_PASSCODE } = process.env;
-  if (!GEMINI_API_KEY || !APP_PASSCODE) {
-    return sendJson(res, 500, { error: '伺服器環境變數未設定完整（GEMINI_API_KEY / APP_PASSCODE）' });
+  const { GEMINI_API_KEY } = process.env;
+  if (!GEMINI_API_KEY) {
+    return sendJson(res, 500, { error: '伺服器環境變數未設定完整（GEMINI_API_KEY）' });
+  }
+
+  // 1) 驗證 Google 登入 Session 與白名單
+  const auth = verifySession(req, res);
+  if (auth.misconfigured) {
+    return sendJson(res, 500, { error: '伺服器環境變數未設定完整（SESSION_SECRET / ALLOWED_EMAILS）' });
+  }
+  if (!auth.ok) {
+    const msg = auth.reason === 'not_allowed'
+      ? '此 Google 帳號已不在白名單中'
+      : '請先使用 Google 帳號登入';
+    return sendJson(res, 401, { error: msg, code: 'UNAUTHORIZED' });
   }
 
   let body = req.body;
   if (typeof body === 'string') {
     try { body = JSON.parse(body); } catch { return sendJson(res, 400, { error: '請求格式錯誤' }); }
   }
-  const { passcode, country, image } = body || {};
-
-  // 1) 驗證通行碼
-  if (!verifyPasscode(passcode, APP_PASSCODE)) {
-    return sendJson(res, 401, { error: '通行碼錯誤，請重新輸入' });
-  }
+  const { country, image } = body || {};
 
   // 2) 驗證輸入（單張圖片）
   const c = COUNTRY[country];

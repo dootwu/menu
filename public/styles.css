@@ -65,6 +65,9 @@ main{flex:1;width:100%;max-width:560px;margin:0 auto}
 .login-card{display:flex;flex-direction:column;gap:12px;margin-bottom:18px}
 .login-card p{margin:0;font-size:14px;color:var(--shell-text)}
 .login-card small{color:var(--shell-muted);font-size:12px}
+.btn-google{background:#F8F4EC;color:#1F2937;border:1px solid rgba(176,141,87,.45);box-shadow:0 2px 8px rgba(0,0,0,.22)}
+.btn-google:active{transform:scale(.98);background:#EFE8DA}
+.btn-google svg{width:20px;height:20px;flex:none}
 .drop{border:1.5px dashed rgba(176,141,87,.55);border-radius:18px;padding:26px 18px;text-align:center;background:radial-gradient(ellipse at top,rgba(176,141,87,.10),transparent 70%)}
 .drop svg{width:64px;height:64px;color:var(--brass);margin-bottom:8px}
 .drop p{margin:0;color:var(--shell-muted);font-size:13px}

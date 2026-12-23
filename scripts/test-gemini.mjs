@@ -135,14 +135,18 @@ function usageLine(u) {
 
 let exitCode = 0;
 
-// ---------- --handler：完整 API（平行送出 + 測試通行碼） ----------
+// ---------- --handler：完整 API（平行送出 + 測試 Session Cookie） ----------
 if (args.handler) {
-  process.env.APP_PASSCODE ||= 'test-passcode';
+  const { SESSION_COOKIE, createSessionToken } = await import(path.join(ROOT, 'api/_auth.js'));
+  process.env.SESSION_SECRET ||= 'local-test-session-secret-0123456789';
+  process.env.ALLOWED_EMAILS ||= 'test@example.com';
+  const testEmail = process.env.ALLOWED_EMAILS.split(/[\s,;]+/).find(Boolean) || 'test@example.com';
+  const cookieHeader = `${SESSION_COOKIE}=${encodeURIComponent(createSessionToken({ email: testEmail, name: 'Test' }))}`;
   const t0 = Date.now();
   const results = await Promise.all(images.map(async (img) => {
-    const res = { code: 0, body: null, setHeader() {}, status(s) { this.code = s; return this; }, json(b) { this.body = b; return this; } };
+    const res = { code: 0, body: null, setHeader() {}, getHeader() {}, status(s) { this.code = s; return this; }, json(b) { this.body = b; return this; } };
     const p0 = Date.now();
-    await api.default({ method: 'POST', body: { passcode: process.env.APP_PASSCODE, country, image: { mimeType: img.mimeType, data: img.data } } }, res);
+    await api.default({ method: 'POST', headers: { cookie: cookieHeader }, body: { country, image: { mimeType: img.mimeType, data: img.data } } }, res);
     return { name: img.name, status: res.code, ms: Date.now() - p0, body: res.body };
   }));
   const wallMs = Date.now() - t0;

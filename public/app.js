@@ -9,6 +9,18 @@ const AI_CONTRAST = 1.15;
 const TIP_PRESETS = [0, 5, 10, 12, 15];
 
 const COUNTRIES = {
+  EN: {
+    code:'EN', name:'英文', lang:'en-US', currency:'EUR', symbol:'€', rate:35.5,
+    orderTitle:'Order', totalLabel:'Total',
+    phrases: [
+      { k:'結帳',         p:'Check, please.' },
+      { k:'刷卡結帳',     p:'Can I pay by card?' },
+      { k:'很好吃！',     p:'It was delicious!' },
+      { k:'謝謝',         p:'Thank you very much!' },
+      { k:'請問洗手間',   p:'Excuse me, where is the restroom?' },
+      { k:'請給我水',     p:'Water, please.' },
+    ],
+  },
   CZ: {
     code:'CZ', name:'捷克', lang:'cs-CZ', currency:'CZK', symbol:'Kč', rate:1.4,
     orderTitle:'Objednávka', totalLabel:'Celkem',
@@ -57,13 +69,27 @@ const COUNTRIES = {
       { k:'請給我水',     p:'Vizet kérek szépen.' },
     ],
   },
+  IT: {
+    code:'IT', name:'義大利', lang:'it-IT', currency:'EUR', symbol:'€', rate:35.5,
+    orderTitle:'Ordine', totalLabel:'Totale',
+    phrases: [
+      { k:'結帳',         p:'Il conto, per favore.' },
+      { k:'刷卡結帳',     p:'Posso pagare con la carta?' },
+      { k:'很好吃！',     p:'Era buonissimo!' },
+      { k:'謝謝',         p:'Grazie mille!' },
+      { k:'請問洗手間',   p:"Dov'è il bagno, per favore?" },
+      { k:'請給我水',     p:'Acqua naturale, per favore.' },
+    ],
+  },
 };
 
 const FLAGS = {
+  EN: '<svg viewBox="0 0 30 30" aria-hidden="true"><rect width="30" height="30" fill="#012169"/><path d="M0 0L30 30M30 0L0 30" stroke="#fff" stroke-width="5"/><path d="M0 0L30 30M30 0L0 30" stroke="#C8102E" stroke-width="2.5"/><path d="M15 0V30M0 15H30" stroke="#fff" stroke-width="8"/><path d="M15 0V30M0 15H30" stroke="#C8102E" stroke-width="4.5"/></svg>',
   CZ: '<svg viewBox="0 0 30 30" aria-hidden="true"><rect width="30" height="15" fill="#fff"/><rect y="15" width="30" height="15" fill="#D7141A"/><path d="M0 0L16 15L0 30z" fill="#11457E"/></svg>',
   AT: '<svg viewBox="0 0 30 30" aria-hidden="true"><rect width="30" height="30" fill="#C8102E"/><rect y="10" width="30" height="10" fill="#fff"/></svg>',
   DE: '<svg viewBox="0 0 30 30" aria-hidden="true"><rect width="30" height="10" fill="#000"/><rect y="10" width="30" height="10" fill="#DD0000"/><rect y="20" width="30" height="10" fill="#FFCE00"/></svg>',
   HU: '<svg viewBox="0 0 30 30" aria-hidden="true"><rect width="30" height="10" fill="#CD2A3E"/><rect y="10" width="30" height="10" fill="#fff"/><rect y="20" width="30" height="10" fill="#436F4D"/></svg>',
+  IT: '<svg viewBox="0 0 30 30" aria-hidden="true"><rect width="10" height="30" fill="#009246"/><rect x="10" width="10" height="30" fill="#fff"/><rect x="20" width="10" height="30" fill="#CE2B37"/></svg>',
 };
 
 const ICON = {
@@ -74,6 +100,7 @@ const ICON = {
   plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   sparkle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>',
   pen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+  google: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.8-5.4 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.3 14.6 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12S6.7 21.6 12 21.6c6.9 0 9.2-4.9 9.2-7.4 0-.5-.1-.9-.1-1.3H12z"/><path fill="#34A853" d="M3.5 7.3l3.2 2.3C7.6 7.5 9.6 6 12 6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.3 14.6 2.4 12 2.4 8.3 2.4 5.1 4.5 3.5 7.3z" opacity=".01"/><path fill="#4285F4" d="M21.1 12.9H12v-2.7h9c.1.5.2 1 .2 1.6 0 .4 0 .8-.1 1.1z"/></svg>',
   scrollArt: '<svg viewBox="0 0 64 64" fill="none" aria-hidden="true"><rect x="14" y="12" width="36" height="40" fill="currentColor" opacity=".12"/><path d="M20 22h24M20 29h24M20 36h16" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity=".7"/><rect x="8" y="7" width="48" height="7" rx="3.5" fill="currentColor"/><rect x="8" y="50" width="48" height="7" rx="3.5" fill="currentColor"/></svg>',
 };
 
@@ -86,7 +113,7 @@ const LS = {
 const defaultRates = () => Object.fromEntries(Object.values(COUNTRIES).map(c => [c.code, c.rate]));
 
 const state = {
-  country: COUNTRIES[LS.get('ms.country', 'CZ')] ? LS.get('ms.country', 'CZ') : 'CZ',
+  country: COUNTRIES[LS.get('ms.country', 'EN')] ? LS.get('ms.country', 'EN') : 'EN',
   rates: Object.assign(defaultRates(), LS.get('ms.rates', {})),
   people: LS.get('ms.people', 5),
   images: LS.get('ms.images', []),     // [{ id, dataUrl }]
@@ -94,7 +121,8 @@ const state = {
   tipCustomMode: false,
   onlySelected: false,
   staffChecked: {},
-  passcode: LS.get('ms.passcode', ''),
+  user: LS.get('ms.user', null),
+  authChecked: false,
   appendMode: false,
   lb: { idx: 0, zoom: 1 },
   screen: 'home',
@@ -150,7 +178,7 @@ function toast(msg, ms = 2800) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
 }
 
-const isAuthed = () => !!state.passcode;
+const isAuthed = () => !!(state.user && state.user.email);
 
 /* ======================= Navigation ======================= */
 const RENDER = { home: renderHome, menu: renderMenu, order: renderOrder, staff: renderStaff };
@@ -173,18 +201,15 @@ function renderHome() {
   const c = C();
   $('#countryHint').innerHTML = `<span class="mini-flag">${FLAGS[c.code]}</span>${esc(c.name)} · ${c.currency} · 1 ${esc(c.symbol)} ≈ NT$${rate()}`;
 
-  // Passcode card
+  // Google Login card
   const login = $('#homeLogin');
   if (isAuthed()) {
     login.innerHTML = '';
   } else {
     login.innerHTML = `<div class="card login-card">
-      <p>請輸入通行碼解鎖翻譯功能</p>
-      <div style="display:flex;gap:8px">
-        <input class="field wide" id="homePasscode" type="password" autocomplete="current-password" placeholder="輸入通行碼" style="font-size:16px">
-        <button class="btn btn-primary btn-sm" style="width:auto;white-space:nowrap" data-act="saveHomePasscode">解鎖</button>
-      </div>
-      <small>輸入一次即可永久記住，之後不需重複登入</small>
+      <p>請使用白名單 Google 帳號登入以解鎖翻譯功能</p>
+      <button class="btn btn-google" data-act="googleLogin">${ICON.google}使用 Google 帳號登入</button>
+      <small>登入一次即可長期維持登入狀態，不需重複輸入</small>
     </div>`;
   }
 
@@ -287,9 +312,9 @@ async function toAiBase64(dataUrl) {
 async function parseSinglePage(base64) {
   const res = await fetch('/api/parse-menu', {
     method: 'POST',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      passcode: state.passcode,
       country: state.country,
       image: { mimeType: 'image/jpeg', data: base64 },
     }),
@@ -351,7 +376,7 @@ function mergeMenus(pages) {
 
 async function translateBatch(imgList, { append = false } = {}) {
   if (!imgList.length) return;
-  if (!isAuthed()) { toast('請先輸入通行碼'); openSettings(); return; }
+  if (!isAuthed()) { toast('請先使用 Google 帳號登入'); show('home'); return; }
   const total = imgList.length;
   const loadingText = $('#loadingText');
   const bg = $('#bgProgress');
@@ -412,7 +437,7 @@ async function translateBatch(imgList, { append = false } = {}) {
 
     bg.classList.add('hidden');
     if (!okCount) {
-      if (firstErr?.status === 401) { clearPasscode(true); throw new Error(firstErr.message || '通行碼錯誤，請重新輸入'); }
+      if (firstErr?.status === 401) { clearLocalUser(); throw new Error(firstErr.message || '請先使用 Google 帳號登入'); }
       throw firstErr || new Error('翻譯失敗，請稍後再試');
     }
 
@@ -805,21 +830,18 @@ function openAddPages() {
 }
 
 function openSettings() {
-  const passBlock = isAuthed()
-    ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
-        <span class="ok" style="color:#8FC2A5;font-size:14px">● 已解鎖（已記住通行碼）</span>
-        <button class="btn btn-ghost btn-sm" style="width:auto" data-act="clearPasscode">清除通行碼</button>
+  const authBlock = isAuthed()
+    ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <span class="ok" style="color:#8FC2A5;font-size:13.5px;word-break:break-all">● 已登入（${esc(state.user.email)}）</span>
+        <button class="btn btn-ghost btn-sm" style="width:auto" data-act="googleLogout">登出</button>
       </div>`
-    : `<div style="display:flex;gap:8px">
-        <input class="field wide" id="settingsPasscode" type="password" autocomplete="current-password" placeholder="輸入通行碼" style="font-size:16px">
-        <button class="btn btn-primary btn-sm" style="width:auto;white-space:nowrap" data-act="saveSettingsPasscode">儲存</button>
-      </div>`;
+    : `<button class="btn btn-google btn-sm" data-act="googleLogin">${ICON.google}使用 Google 帳號登入</button>`;
   const rates = Object.values(COUNTRIES).map(c => `
     <div class="rate-row"><span class="mini-flag">${FLAGS[c.code]}</span>
       <label for="rate-${c.code}">${c.name}：1 ${c.symbol} = NT$</label>
       <input class="field" id="rate-${c.code}" data-rate="${c.code}" type="number" inputmode="decimal" step="any" min="0" value="${state.rates[c.code]}"></div>`).join('');
   openSheet(`<h3>設定</h3>
-    <h4>通行碼</h4>${passBlock}
+    <h4>Google 帳號</h4>${authBlock}
     <h4>匯率（台幣參考價）</h4>${rates}
     <div class="sheet-actions"><button class="btn btn-ghost btn-sm" data-act="resetRates">恢復預設匯率</button><button class="btn btn-secondary btn-sm" data-act="closeSheet">完成</button></div>`,
     root => {
@@ -859,19 +881,50 @@ function renderLightbox() {
 }
 function zoomLb(f) { state.lb.zoom = Math.max(1, Math.min(4, +(state.lb.zoom * f).toFixed(2))); renderLightbox(); }
 
-/* ======================= Passcode ======================= */
-function setPasscode(val) {
-  const v = String(val || '').trim();
-  if (!v) return toast('請輸入通行碼');
-  state.passcode = v;
-  LS.set('ms.passcode', v);
-  toast('已儲存通行碼');
-  closeSheet(); renderCurrent();
-}
-function clearPasscode(silent) {
-  state.passcode = ''; LS.del('ms.passcode');
-  if (!silent) { toast('已清除通行碼'); openSettings(); }
+/* ======================= Auth (Google Whitelist) ======================= */
+function clearLocalUser() {
+  state.user = null;
+  LS.del('ms.user');
   renderCurrent();
+}
+function googleLogin() {
+  window.location.href = '/api/auth/login';
+}
+async function googleLogout() {
+  try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch {}
+  clearLocalUser();
+  closeSheet();
+  toast('已登出');
+}
+async function checkAuth() {
+  const params = new URLSearchParams(window.location.search);
+  const authErr = params.get('auth_error');
+  if (authErr) {
+    const msgs = {
+      not_allowed: '此 Google 帳號不在白名單中，請聯繫管理員',
+      cancelled: '已取消 Google 登入',
+      state: '登入驗證逾時，請再試一次',
+      config: '伺服器尚未設定 Google 登入環境變數',
+      failed: 'Google 登入失敗，請稍後再試',
+    };
+    toast(msgs[authErr] || 'Google 登入失敗', 4500);
+    params.delete('auth_error');
+    const clean = window.location.pathname + (params.toString() ? '?' + params.toString() : '') + window.location.hash;
+    window.history.replaceState({}, '', clean);
+  }
+  try {
+    const res = await fetch('/api/auth/me', { credentials: 'same-origin', cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      state.user = data.authenticated ? data.user : null;
+      if (state.user) LS.set('ms.user', state.user); else LS.del('ms.user');
+    }
+  } catch {
+    // 離線時沿用本地快取狀態以利瀏覽已翻譯菜單
+  } finally {
+    state.authChecked = true;
+    renderCurrent();
+  }
 }
 
 /* ======================= Actions ======================= */
@@ -883,9 +936,7 @@ const actions = {
   pickGallery: () => { state.appendMode = false; if (state.images.length >= MAX_IMAGES) return toast(`最多 ${MAX_IMAGES} 張照片`); $('#galInput').click(); },
   appendCamera: () => { state.appendMode = true; $('#camInput').click(); },
   appendGallery: () => { state.appendMode = true; $('#galInput').click(); },
-  saveHomePasscode: () => setPasscode($('#homePasscode')?.value),
-  saveSettingsPasscode: () => setPasscode($('#settingsPasscode')?.value),
-  clearPasscode: () => clearPasscode(false),
+  googleLogin, googleLogout,
   removeImg: el => { state.images = state.images.filter(i => i.id !== el.dataset.id); saveImages(); renderHome(); },
   pickCountry: el => {
     state.country = el.dataset.code; LS.set('ms.country', state.country);
@@ -955,9 +1006,7 @@ $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeS
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { closeSheet(); $('#lightbox').classList.add('hidden'); }
   if (e.key === 'Enter') {
-    if (e.target.id === 'homePasscode') actions.saveHomePasscode();
     if ($('#sheet').classList.contains('open')) {
-      if (e.target.id === 'settingsPasscode') actions.saveSettingsPasscode();
       if (e.target.id === 'priceInput') $('[data-act="savePrice"]')?.click();
     }
   }
@@ -969,4 +1018,5 @@ document.addEventListener('keydown', e => {
 
 /* ======================= Boot ======================= */
 show(state.menu ? 'menu' : 'home');
+checkAuth();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

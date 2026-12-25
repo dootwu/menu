@@ -30,16 +30,18 @@ import {
 } from './js/api.js';
 
 /* ======================= State ======================= */
+const initCountry = COUNTRIES[LS.get('ms.country', 'US')] ? LS.get('ms.country', 'US') : 'US';
 const state = {
-  country: COUNTRIES[LS.get('ms.country', 'US')] ? LS.get('ms.country', 'US') : 'US',
+  country: initCountry,
   rates: Object.assign(defaultRates(), LS.get('ms.currencyRates', {})),
   people: LS.get('ms.people', 5),
+  roundSplit: !!LS.get('ms.roundSplit', false),
   images: LS.get('ms.images', []), // [{ id, dataUrl }]
   menu: null,
   sessionId: null,
   qty: {},
   overrides: {},
-  tipPct: 10,
+  tipPct: COUNTRIES[initCountry].defaultTip ?? 10,
   tipCustomMode: false,
   onlySelected: false,
   staffChecked: {},
@@ -49,6 +51,8 @@ const state = {
   appendMode: false,
   lb: { idx: 0, zoom: 1 },
   screen: 'home',
+  prevScreen: 'home',
+  speakingKey: null,
 };
 
 const saved = loadSavedSession();
@@ -104,6 +108,16 @@ function calc() {
   return { count, sub, tip, total: sub + tip, unpriced };
 }
 
+function calcSplit(total, people) {
+  const raw = total / Math.max(1, people);
+  const info = curInfo(activeCurrency());
+  const decimals = info ? info.decimals : (['USD', 'EUR', 'GBP', 'CHF'].includes(activeCurrency()) ? 2 : 0);
+  const rounded = decimals === 0
+    ? (raw >= 100 ? Math.ceil(raw / 10) * 10 : Math.ceil(raw))
+    : Math.ceil(raw);
+  return { raw, rounded, per: state.roundSplit ? rounded : raw };
+}
+
 let toastTimer;
 function toast(msg, ms = 2800) {
   const t = $('#toast');
@@ -116,8 +130,9 @@ function toast(msg, ms = 2800) {
 const isAuthed = () => !!(state.user && state.user.email);
 
 /* ======================= Navigation ======================= */
-const RENDER = { home: renderHome, menu: renderMenu, order: renderOrder, staff: renderStaff };
+const RENDER = { home: renderHome, menu: renderMenu, order: renderOrder, staff: renderStaff, phrases: renderPhrases };
 function show(name) {
+  if (state.screen !== name) stopSpeech();
   state.screen = name;
   document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === 'screen-' + name));
   RENDER[name]();
@@ -134,7 +149,11 @@ function renderFlags() {
 function renderHome() {
   renderFlags();
   const c = C();
-  $('#countryHint').innerHTML = `<span class="mini-flag">${FLAGS[c.code]}</span>${esc(c.name)} · 預設 ${c.currency} · 1 ${esc(c.symbol)} ≈ NT$${rateOf(c.currency)}`;
+  $('#countryHint').innerHTML = `<button class="country-pill" data-act="openCountry" aria-label="變更國家與匯率設定">
+    <span class="mini-flag">${FLAGS[c.code]}</span>
+    <span>${esc(c.name)} · 預設 ${c.currency} · 1 ${esc(c.symbol)} ≈ NT$${rateOf(c.currency)}</span>
+    ${ICON.chevronRight}
+  </button>`;
 
   const login = $('#homeLogin');
   const up = $('#homeUpload');
@@ -153,7 +172,11 @@ function renderHome() {
   const n = state.images.length;
   if (!n) {
     up.innerHTML = `
-      <div class="drop">${ICON.scrollArt}<p>最多 ${MAX_IMAGES} 張，可分頁拍攝，系統會自動合併</p></div>
+      <button class="drop" data-act="pickCamera" aria-label="點此拍攝或選擇菜單照片">
+        ${ICON.scrollArt}
+        <div class="drop-tap-title">${ICON.plus}點此拍攝或選擇菜單照片</div>
+        <p>最多 ${MAX_IMAGES} 張，可分頁拍攝，系統會自動合併</p>
+      </button>
       <div class="upload-actions">
         <button class="btn btn-primary" data-act="pickCamera">${ICON.camera}拍照新增菜單</button>
         <button class="btn btn-secondary" data-act="pickGallery">${ICON.gallery}從相簿上傳（可多選）</button>
@@ -418,7 +441,8 @@ function acceptMenu(data) {
   state.qty = {};
   state.overrides = {};
   state.onlySelected = false;
-  state.tipPct = state.menu.serviceChargeNote ? 0 : 10;
+  state.tipCustomMode = false;
+  state.tipPct = state.menu.serviceChargeNote ? 0 : (C().defaultTip ?? 10);
   saveSession();
   show('menu');
   if (state.menu.currency && state.menu.currency.toUpperCase() !== C().currency) {
@@ -432,8 +456,10 @@ function showLoading(on) { $('#loading').classList.toggle('hidden', !on); }
 function priceHtml(it) {
   const p = priceOf(it);
   const edited = Object.prototype.hasOwnProperty.call(state.overrides, it.id) ? '<span class="edited">已修改</span>' : '';
-  if (p == null) return `<button class="price" data-act="editPrice" data-id="${esc(it.id)}"><span class="none">價格未顯示</span>${ICON.pen}</button>`;
-  return `<button class="price" data-act="editPrice" data-id="${esc(it.id)}"><span class="amt">${fmtLocal(p)}</span><span class="twd">≈ ${fmtTWD(p * rate())}</span>${edited}${ICON.pen}</button>`;
+  if (p == null) {
+    return `<button class="price-pill" data-act="editPrice" data-id="${esc(it.id)}" aria-label="補填價格"><span class="none">價格未顯示 · 點擊補填</span>${ICON.pen}</button>`;
+  }
+  return `<button class="price-pill" data-act="editPrice" data-id="${esc(it.id)}" aria-label="編輯價格 ${esc(fmtLocal(p))}"><span class="amt">${fmtLocal(p)}</span><span class="twd">≈ ${fmtTWD(p * rate())}</span>${edited}${ICON.pen}</button>`;
 }
 function qtyHtml(id, dark = false) {
   const q = state.qty[id] || 0;
@@ -442,11 +468,13 @@ function qtyHtml(id, dark = false) {
 }
 function itemHtml(it) {
   const q = state.qty[it.id] || 0;
+  const desc = (it.description || '').trim();
+  const showDesc = desc && desc !== (it.translatedName || '').trim();
   return `<div class="item${q ? ' selected' : ''}" data-item="${esc(it.id)}">
     <div>
       <div class="zh">${esc(it.translatedName)}</div>
       ${it.originalName ? `<div class="orig">${esc(it.originalName)}</div>` : ''}
-      ${it.description ? `<div class="desc">${esc(it.description)}</div>` : ''}
+      ${showDesc ? `<div class="dish-tags"><span class="dish-tag">${esc(desc)}</span></div>` : ''}
       ${priceHtml(it)}
     </div>
     <div class="qty-col">${qtyHtml(it.id)}</div>
@@ -476,11 +504,13 @@ function renderCatTabs(entries) {
     return;
   }
   tabsEl.classList.remove('hidden');
-  const selBtn = selCount ? `<button class="cat-tab sel-filter${state.onlySelected ? ' on' : ''}" data-act="toggleOnlySelected">已選 (${selCount})</button>` : '';
-  const catBtns = entries.length >= 2
-    ? entries.map(([cat], i) => `<button class="cat-tab${!state.onlySelected && i === 0 ? ' on' : ''}" data-act="jumpCat" data-target="cat-${i}">${esc(cat)}</button>`).join('')
+  const pinnedHtml = selCount
+    ? `<div class="cat-pinned"><button class="cat-tab sel-filter${state.onlySelected ? ' on' : ''}" data-act="toggleOnlySelected">已選 (${selCount})</button></div>`
     : '';
-  tabsEl.innerHTML = selBtn + catBtns;
+  const scrollHtml = entries.length >= 2
+    ? `<div class="cat-scroll">${entries.map(([cat], i) => `<button class="cat-tab${!state.onlySelected && i === 0 ? ' on' : ''}" data-act="jumpCat" data-target="cat-${i}">${esc(cat)}</button>`).join('')}</div>`
+    : '';
+  tabsEl.innerHTML = pinnedHtml + scrollHtml;
 }
 
 function renderMenu({ animate = true } = {}) {
@@ -515,7 +545,7 @@ function renderMenu({ animate = true } = {}) {
     <div class="scroll${animate ? '' : ' no-anim'}">
       <div class="rod top"></div>
       <div class="paper">
-        <div class="stamp"><b>翻譯完成</b><span>OK</span></div>
+        <div class="paper-top-meta"><div class="stamp-inline">翻譯完成 OK</div></div>
         <div class="rest-head">
           <h2>${esc(m.restaurantNameOriginal || '本日菜單')}</h2>
         </div>
@@ -537,7 +567,7 @@ function renderMenu({ animate = true } = {}) {
       for (const e of obs) {
         if (e.isIntersecting) { setActiveCatTab(e.target.id); break; }
       }
-    }, { rootMargin: '-115px 0px -70% 0px', threshold: 0 });
+    }, { rootMargin: '-125px 0px -70% 0px', threshold: 0 });
     entries.forEach((_, i) => { const el = document.getElementById(`cat-${i}`); if (el) catObserver.observe(el); });
   }
 }
@@ -593,18 +623,29 @@ function renderOrder() {
     return `<div class="o-item">
       <div><div class="zh">${esc(it.translatedName)}</div><div class="orig">${esc(it.originalName)}</div></div>
       <div class="sub">${p == null ? '—' : fmtLocal(p * q)}${p == null ? '<small>價格未顯示</small>' : `<small>≈ ${fmtTWD(p * q * rate())}</small>`}</div>
-      <div class="ctrls"><span class="unit">${p == null ? '單價未知' : '單價 ' + fmtLocal(p)}</span>
-        <div class="ctrls-r">${qtyHtml(it.id, true)}<button class="trash" data-act="removeItem" data-id="${esc(it.id)}" aria-label="移除">${ICON.trash}</button></div></div>
+      <div class="ctrls">
+        <div class="ctrls-l">
+          <button class="trash" data-act="removeItem" data-id="${esc(it.id)}" aria-label="移除 ${esc(it.translatedName)}">${ICON.trash}</button>
+          <span class="unit">${p == null ? '單價未知' : '單價 ' + fmtLocal(p)}</span>
+        </div>
+        ${qtyHtml(it.id, true)}
+      </div>
     </div>`;
   }).join('');
 
-  const isCustom = state.tipCustomMode || !TIP_PRESETS.includes(state.tipPct);
-  const tipOpts = TIP_PRESETS.map((p) => `<option value="${p}"${!isCustom && state.tipPct === p ? ' selected' : ''}>${p}%</option>`).join('')
-    + `<option value="custom"${isCustom ? ' selected' : ''}>自訂 %</option>`;
+  const presets = C().tipPresets || TIP_PRESETS;
+  const isCustom = state.tipCustomMode || !presets.includes(state.tipPct);
+  const tipPills = presets.map((p) => {
+    const on = !isCustom && state.tipPct === p;
+    return `<button class="tip-pill${on ? ' on' : ''}" role="radio" aria-checked="${on}" data-act="setTip" data-tip="${p}">${p}%</button>`;
+  }).join('') + `<button class="tip-pill${isCustom ? ' on' : ''}" role="radio" aria-checked="${isCustom}" data-act="setTip" data-tip="custom">自訂</button>`;
   const note = state.menu.serviceChargeNote ? `<p class="hint-brass">⚜ <span>${esc(state.menu.serviceChargeNote)}</span></p>` : '';
 
   const people = Math.max(1, state.people);
-  const per = t.total / people;
+  const sp = calcSplit(t.total, people);
+  const roundSub = state.roundSplit
+    ? `將每人 ${fmtLocal(sp.raw)} 進位為整數 ${fmtLocal(sp.rounded)}`
+    : `開啟後將每人 ${fmtLocal(sp.raw)} 進位湊整`;
 
   body.innerHTML = `
     <div class="section-head">
@@ -616,20 +657,18 @@ function renderOrder() {
     <div class="section-title">總計與小費</div>
     <div class="card rows">
       <div class="row sub"><span>餐點小計</span><span>${fmtLocal(t.sub)}</span></div>
-      <div class="row tip-row">
-        <div class="tip-ctl">
-          <label for="tipSelect">服務費 / 小費</label>
-          <select id="tipSelect" class="tip-select" aria-label="選擇小費比例">${tipOpts}</select>
-        </div>
-        <span id="tipAmtVal">${fmtLocal(t.tip)}</span>
+      <div class="tip-block">
+        <div class="tip-head"><span id="tipPctLbl">服務費 / 小費 (${state.tipPct}%)</span><span id="tipAmtVal">${fmtLocal(t.tip)}</span></div>
+        <div class="tip-pills" role="radiogroup" aria-label="選擇小費比例">${tipPills}</div>
+        ${isCustom ? `<div class="tip-custom">
+          <input class="tip-slider" id="tipRange" type="range" min="0" max="30" step="1" value="${Math.min(30, Math.round(state.tipPct))}" aria-label="自訂小費比例滑桿">
+          <div class="tip-input-wrap">
+            <input class="field" id="tipCustomInput" type="number" inputmode="decimal" step="any" min="0" max="100" value="${state.tipPct}" placeholder="8" aria-label="自訂小費百分比">
+            <span>%</span>
+          </div>
+        </div>` : ''}
+        <div class="tip-etiquette">${esc(C().tipHint || '')}</div>
       </div>
-      ${isCustom ? `<div class="tip-custom">
-        <label for="tipCustomInput">自訂比例</label>
-        <div class="tip-input-wrap">
-          <input class="field" id="tipCustomInput" type="number" inputmode="decimal" step="any" min="0" max="100" value="${state.tipPct}" placeholder="例如 8">
-          <span>%</span>
-        </div>
-      </div>` : ''}
       ${note}
       <div class="row total"><span>含小費總額</span><span id="totalAmtVal">${fmtLocal(t.total)}</span></div>
       <div class="twd-line" id="totalTwdVal">≈ ${fmtTWD(t.total * rate())}</div>
@@ -641,34 +680,44 @@ function renderOrder() {
       <div class="split"><span>平分人數</span>
         <div class="stepper dark"><button data-act="peopleDec" aria-label="減少人數">−</button><span class="n">${people}</span><button data-act="peopleInc" aria-label="增加人數">+</button></div>
       </div>
-      <div class="split per"><span>每人約</span><div class="per-amt" id="perAmtVal">${fmtLocal(per)}<small>≈ ${fmtTWD(per * rate())}</small></div></div>
+      <div class="split-round">
+        <div class="split-round-lbl">每人金額湊整數<small id="roundHintVal">${roundSub}</small></div>
+        <button class="toggle-switch${state.roundSplit ? ' on' : ''}" role="switch" aria-checked="${state.roundSplit}" data-act="toggleRoundSplit" aria-label="每人金額湊整數"><span class="toggle-knob"></span></button>
+      </div>
+      <div class="split per"><span>每人約</span><div class="per-amt" id="perAmtVal">${fmtLocal(sp.per)}<small>≈ ${fmtTWD(sp.per * rate())}${state.roundSplit ? '（實付含小費）' : ''}</small></div></div>
     </div>`;
 
-  $('#tipSelect')?.addEventListener('change', (e) => {
-    const v = e.target.value;
-    if (v === 'custom') {
-      state.tipCustomMode = true;
-      renderOrder();
-      setTimeout(() => { const inp = $('#tipCustomInput'); inp?.focus(); inp?.select(); }, 50);
-    } else {
-      state.tipCustomMode = false;
-      state.tipPct = Number(v);
-      saveSession();
-      renderOrder();
+  const syncCustomTip = (v) => {
+    state.tipPct = Math.round(v * 10) / 10;
+    saveSession();
+    const nt = calc();
+    const nsp = calcSplit(nt.total, Math.max(1, state.people));
+    $('#tipPctLbl').textContent = `服務費 / 小費 (${state.tipPct}%)`;
+    $('#tipAmtVal').textContent = fmtLocal(nt.tip);
+    $('#totalAmtVal').textContent = fmtLocal(nt.total);
+    $('#totalTwdVal').textContent = `≈ ${fmtTWD(nt.total * rate())}`;
+    $('#perAmtVal').innerHTML = `${fmtLocal(nsp.per)}<small>≈ ${fmtTWD(nsp.per * rate())}${state.roundSplit ? '（實付含小費）' : ''}</small>`;
+    const rh = $('#roundHintVal');
+    if (rh) {
+      rh.textContent = state.roundSplit
+        ? `將每人 ${fmtLocal(nsp.raw)} 進位為整數 ${fmtLocal(nsp.rounded)}`
+        : `開啟後將每人 ${fmtLocal(nsp.raw)} 進位湊整`;
     }
+  };
+
+  $('#tipRange')?.addEventListener('input', (e) => {
+    const v = Number(e.target.value);
+    const inp = $('#tipCustomInput');
+    if (inp) inp.value = String(v);
+    syncCustomTip(v);
   });
   $('#tipCustomInput')?.addEventListener('input', (e) => {
     const raw = e.target.value.trim().replace(',', '.');
     const v = raw === '' ? 0 : parseFloat(raw);
     if (!(v >= 0 && v <= 100)) return;
-    state.tipPct = Math.round(v * 10) / 10;
-    saveSession();
-    const nt = calc();
-    const nper = nt.total / Math.max(1, state.people);
-    $('#tipAmtVal').textContent = fmtLocal(nt.tip);
-    $('#totalAmtVal').textContent = fmtLocal(nt.total);
-    $('#totalTwdVal').textContent = `≈ ${fmtTWD(nt.total * rate())}`;
-    $('#perAmtVal').innerHTML = `${fmtLocal(nper)}<small>≈ ${fmtTWD(nper * rate())}</small>`;
+    const rng = $('#tipRange');
+    if (rng) rng.value = String(Math.min(30, Math.round(v)));
+    syncCustomTip(v);
   });
 }
 
@@ -681,45 +730,136 @@ function renderStaff() {
     const q = state.qty[it.id];
     const name = it.originalName || it.translatedName;
     const chk = !!state.staffChecked[it.id];
+    const key = `staff-${it.id}`;
+    const playing = state.speakingKey === key;
     return `<div class="s-line${chk ? ' checked' : ''}">
       <button class="s-pick" data-act="toggleStaffCheck" data-id="${esc(it.id)}" aria-pressed="${chk}">
         <span class="s-chk" aria-hidden="true">✓</span>
         <span class="q">${q} ×</span>
-        <div class="nm">${esc(name)}<div class="zhs">${esc(it.translatedName)}</div></div>
+        <div class="nm">${esc(name)}${chk ? '<span class="ok-tag">已點 OK</span>' : ''}<div class="zhs">${esc(it.translatedName)}</div></div>
       </button>
-      <button class="speaker" data-act="say" data-say="${esc(q + ' ' + name)}" aria-label="朗讀">${ICON.speaker}</button></div>`;
+      <button class="speaker${playing ? ' playing' : ''}" data-act="say" data-key="${esc(key)}" data-say="${esc(q + ' ' + name)}" aria-label="${playing ? '停止朗讀' : '朗讀'}" aria-pressed="${playing}">${playing ? ICON.stop : ICON.speaker}</button></div>`;
   }).join('');
   const allText = items.map((it) => `${state.qty[it.id]} ${it.originalName || it.translatedName}`).join('. ');
+  const allPlaying = state.speakingKey === 'staff-all';
   const rest = state.menu?.restaurantNameOriginal;
+  const thanks = c.thanksPhrase || { k: '謝謝', p: 'Thank you!' };
+  const thanksPlaying = state.speakingKey === 'staff-thanks';
+
+  const summaryHtml = t.tip > 0
+    ? `<div class="s-summary">
+        <div class="s-sum-row"><span>餐點小計</span><span>${fmtLocal(t.sub)}</span></div>
+        <div class="s-sum-row"><span>服務費 / 小費（${state.tipPct}%）</span><span>${fmtLocal(t.tip)}</span></div>
+        <div class="s-sum-total has-tip">
+          <span class="lbl">${esc(c.totalLabel)}<small>含小費總額</small></span>
+          <span class="val">${fmtLocal(t.total)}<small>≈ ${fmtTWD(t.total * rate())}</small></span>
+        </div>
+      </div>`
+    : `<div class="s-summary">
+        <div class="s-sum-total">
+          <span class="lbl">${esc(c.totalLabel)}</span>
+          <span class="val">${fmtLocal(t.total)}<small>≈ ${fmtTWD(t.total * rate())}</small></span>
+        </div>
+      </div>`;
 
   $('#staffBody').innerHTML = `
     <div class="staff-head">
       <div><h2>${esc(c.orderTitle)}</h2>${rest ? `<div class="rest">${esc(rest)}</div>` : ''}</div>
-      ${items.length ? `<button class="say-all" data-act="say" data-say="${esc(allText)}">${ICON.speaker}全部朗讀</button>` : ''}
+      ${items.length ? `<button class="say-all${allPlaying ? ' playing' : ''}" data-act="say" data-key="staff-all" data-say="${esc(allText)}">${allPlaying ? ICON.stop : ICON.speaker}${allPlaying ? '停止朗讀' : '全部朗讀'}</button>` : ''}
     </div>
     ${lines || '<p style="color:var(--ink-2);padding:20px 0">尚未點餐</p>'}
-    <div class="s-total"><span class="lbl">${esc(c.totalLabel)}</span>
-      <span class="val">${fmtLocal(t.sub)}<small>≈ ${fmtTWD(t.sub * rate())}</small></span></div>
-    ${t.tip > 0 ? `<div class="s-tip">含 ${state.tipPct}% 小費：${fmtLocal(t.total)}（≈ ${fmtTWD(t.total * rate())}）</div>` : ''}
-    <div class="phrases">
-      ${c.phrases.map((ph) => `<button class="phrase" data-act="say" data-say="${esc(ph.p)}"><div class="phrase-top"><span class="k">${esc(ph.k)}</span><span class="speaker">${ICON.speaker}</span></div><div class="p">${esc(ph.p)}</div></button>`).join('')}
-    </div>`;
+    ${summaryHtml}
+    <button class="phrase-row s-thanks-row" data-act="say" data-key="staff-thanks" data-say="${esc(thanks.p)}" aria-label="${thanksPlaying ? '停止朗讀' : '朗讀謝謝'}">
+      <div class="phrase-row-text"><div class="k">${esc(thanks.k)}</div><div class="p">${esc(thanks.p)}</div></div>
+      <span class="speaker${thanksPlaying ? ' playing' : ''}">${thanksPlaying ? ICON.stop : ICON.speaker}</span>
+    </button>`;
+}
+
+/* ======================= Screen 5: Phrases ======================= */
+let phraseObserver = null;
+function setActivePhraseTab(targetId) {
+  const tabsEl = $('#phraseTabs');
+  if (!tabsEl) return;
+  tabsEl.querySelectorAll('.cat-tab[data-target]').forEach((b) => {
+    b.classList.toggle('on', b.dataset.target === targetId);
+  });
+}
+
+function renderPhrases() {
+  renderFlags();
+  const c = C();
+  $('#phrasesSub').textContent = `${c.name} · ${c.langLabel}`;
+  const groups = c.phraseGroups || [];
+
+  $('#phraseTabs').innerHTML = `<div class="phrase-tabs-inner">${groups.map((g, i) => `
+    <button class="cat-tab${i === 0 ? ' on' : ''}" data-act="jumpPhraseCat" data-target="pcat-${i}">${esc(g.title)}</button>`).join('')}</div>`;
+
+  $('#phrasesBody').innerHTML = groups.map((g, gi) => `
+    <div class="phrases-divider${gi === 0 ? ' first' : ''}" id="pcat-${gi}">${esc(g.title)}</div>
+    <div class="phrases-list">${g.items.map((ph, pi) => {
+      const key = `ph-${gi}-${pi}`;
+      const playing = state.speakingKey === key;
+      return `<button class="phrase-row" data-act="say" data-key="${key}" data-say="${esc(ph.p)}" aria-label="${playing ? '停止朗讀' : '朗讀'} ${esc(ph.k)}">
+        <div class="phrase-row-text"><div class="k">${esc(ph.k)}</div><div class="p">${esc(ph.p)}</div></div>
+        <span class="speaker${playing ? ' playing' : ''}">${playing ? ICON.stop : ICON.speaker}</span>
+      </button>`;
+    }).join('')}</div>`).join('');
+
+  phraseObserver?.disconnect();
+  phraseObserver = null;
+  if (groups.length >= 2 && 'IntersectionObserver' in window) {
+    phraseObserver = new IntersectionObserver((obs) => {
+      for (const e of obs) {
+        if (e.isIntersecting) { setActivePhraseTab(e.target.id); break; }
+      }
+    }, { rootMargin: '-125px 0px -70% 0px', threshold: 0 });
+    groups.forEach((_, i) => { const el = document.getElementById(`pcat-${i}`); if (el) phraseObserver.observe(el); });
+  }
 }
 
 /* ======================= Speech ======================= */
 let voices = [];
 function loadVoices() { try { voices = speechSynthesis.getVoices(); } catch {} }
 if ('speechSynthesis' in window) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
-function speak(text) {
+
+function rerenderSpeechScreen() {
+  if (state.screen === 'staff') renderStaff();
+  else if (state.screen === 'phrases') renderPhrases();
+}
+
+function stopSpeech() {
+  try { speechSynthesis.cancel(); } catch {}
+  if (state.speakingKey) {
+    state.speakingKey = null;
+    rerenderSpeechScreen();
+  }
+}
+
+function speak(text, key = null) {
   if (!('speechSynthesis' in window)) { toast('此瀏覽器不支援語音朗讀'); return; }
+  if (key && state.speakingKey === key) {
+    stopSpeech();
+    return;
+  }
   const lang = C().lang;
   speechSynthesis.cancel();
+  state.speakingKey = key;
+  rerenderSpeechScreen();
+
   const u = new SpeechSynthesisUtterance(text);
   u.lang = lang;
   u.rate = 0.9;
   const norm = (l) => l.replace('_', '-').toLowerCase();
   const v = voices.find((vo) => norm(vo.lang) === lang.toLowerCase()) || voices.find((vo) => norm(vo.lang).startsWith(lang.slice(0, 2)));
   if (v) u.voice = v;
+  const clearIfSame = () => {
+    if (state.speakingKey === key) {
+      state.speakingKey = null;
+      rerenderSpeechScreen();
+    }
+  };
+  u.onend = clearIfSame;
+  u.onerror = clearIfSame;
   speechSynthesis.speak(u);
 }
 
@@ -744,7 +884,7 @@ function openCountry() {
       <span><div class="nm">${c.name} <span class="muted">${c.code}</span></div><div class="meta">預設 ${c.currency}（${c.symbol}）· 1 ${c.symbol} ≈ NT$${rateOf(c.currency)}</div></span>
       ${c.code === state.country ? '<span class="chk">✓</span>' : ''}
     </button>`).join('');
-  openSheet(`<h3>選擇用餐國家</h3>${rows}<p class="muted" style="margin-top:14px">切換國家會改變預設幣別、語音朗讀與常用語；翻譯菜單仍以菜單標示的幣別為主。</p>`);
+  openSheet(`<h3>選擇用餐國家</h3>${rows}<p class="muted" style="margin-top:14px">切換國家會改變預設幣別、小費建議、語音朗讀與常用會話；翻譯菜單仍以菜單標示的幣別為主。</p>`);
 }
 
 function openAddPages() {
@@ -966,6 +1106,18 @@ function openHistoryDetail(id) {
 /* ======================= Actions ======================= */
 const actions = {
   openCountry, openHistory, openSettings, openAddPages, closeSheet, startTranslate, retryFailed,
+  openPhrases: () => {
+    if (state.screen !== 'phrases') state.prevScreen = state.screen;
+    show('phrases');
+  },
+  closePhrases: () => {
+    show(state.prevScreen || 'home');
+  },
+  jumpPhraseCat: (el) => {
+    const target = el.dataset.target;
+    setActivePhraseTab(target);
+    document.getElementById(target)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  },
   cancelTranslate: () => {
     if (activeTranslateCtrl) activeTranslateCtrl.abort();
     stopLoadingTimer();
@@ -989,6 +1141,10 @@ const actions = {
   pickCountry: (el) => {
     state.country = el.dataset.code;
     LS.set('ms.country', state.country);
+    if (!state.menu) {
+      state.tipPct = C().defaultTip ?? 10;
+      state.tipCustomMode = false;
+    }
     closeSheet();
     renderFlags();
     renderCurrent();
@@ -1027,6 +1183,24 @@ const actions = {
     renderMenu({ animate: false });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   },
+  setTip: (el) => {
+    const v = el.dataset.tip;
+    if (v === 'custom') {
+      state.tipCustomMode = true;
+      renderOrder();
+      setTimeout(() => { const inp = $('#tipCustomInput'); inp?.focus(); inp?.select(); }, 50);
+    } else {
+      state.tipCustomMode = false;
+      state.tipPct = Number(v);
+      saveSession();
+      renderOrder();
+    }
+  },
+  toggleRoundSplit: () => {
+    state.roundSplit = !state.roundSplit;
+    LS.set('ms.roundSplit', state.roundSplit);
+    renderOrder();
+  },
   removeItem: (el) => { delete state.qty[el.dataset.id]; saveSession(); renderOrder(); },
   editPrice: (el) => openPriceEditor(el.dataset.id),
   savePrice: (el) => {
@@ -1043,10 +1217,10 @@ const actions = {
   toOrder: () => { if (calc().count) show('order'); },
   backToMenu: () => show('menu'),
   toStaff: () => { if (calc().count) { saveCurrentToHistory(); show('staff'); } },
-  backToOrder: () => { try { speechSynthesis.cancel(); } catch {} show('order'); },
+  backToOrder: () => { stopSpeech(); show('order'); },
   finishMeal: () => {
     if (!confirm('完成本次點餐並回首頁？\n（點餐明細已自動保存至歷史紀錄）')) return;
-    try { speechSynthesis.cancel(); } catch {}
+    stopSpeech();
     saveCurrentToHistory();
     state.menu = null;
     state.sessionId = null;
@@ -1068,7 +1242,7 @@ const actions = {
   },
   peopleInc: () => { state.people = Math.min(50, state.people + 1); LS.set('ms.people', state.people); renderOrder(); },
   peopleDec: () => { state.people = Math.max(1, state.people - 1); LS.set('ms.people', state.people); renderOrder(); },
-  say: (el) => speak(el.dataset.say),
+  say: (el) => speak(el.dataset.say, el.dataset.key || null),
   lbClose: () => $('#lightbox').classList.add('hidden'),
   lbPrev: () => { state.lb.idx--; state.lb.zoom = 1; renderLightbox(); },
   lbNext: () => { state.lb.idx++; state.lb.zoom = 1; renderLightbox(); },

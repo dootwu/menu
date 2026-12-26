@@ -42,6 +42,32 @@ export function saveImages(images) {
   if (!imgs.length) LS.del('ms.images');
 }
 
+const LAST_MENU_KEY = 'ms.lastMenu';
+
+export function loadLastMenu() {
+  const s = LS.get(LAST_MENU_KEY, null);
+  if (s && s.menu && Array.isArray(s.menu.items) && s.menu.items.length) return s;
+  return null;
+}
+
+export function saveLastMenu(state) {
+  if (!state.menu || !Array.isArray(state.menu.items) || !state.menu.items.length) return;
+  LS.set(LAST_MENU_KEY, {
+    savedAt: Date.now(),
+    country: state.country,
+    menu: state.menu,
+    sessionId: state.sessionId || null,
+    qty: { ...state.qty },
+    overrides: { ...state.overrides },
+    tipPct: state.tipPct,
+    staffChecked: { ...state.staffChecked },
+  });
+}
+
+export function clearLastMenu() {
+  LS.del(LAST_MENU_KEY);
+}
+
 const HISTORY_KEY = 'ms.history';
 const MAX_HISTORY = 20;
 

@@ -14,6 +14,9 @@ import {
   loadSavedSession,
   saveSession as persistSession,
   saveImages as persistImages,
+  loadLastMenu,
+  saveLastMenu,
+  clearLastMenu,
   loadHistory,
   upsertHistoryRecord,
   deleteHistoryRecord,
@@ -157,6 +160,7 @@ function renderHome() {
 
   const login = $('#homeLogin');
   const up = $('#homeUpload');
+  const lastBox = $('#homeLastOrder');
 
   if (!isAuthed()) {
     login.innerHTML = `<div class="card login-card">
@@ -165,6 +169,7 @@ function renderHome() {
       <small>登入一次即可長期維持登入狀態，不需重複輸入</small>
     </div>`;
     up.innerHTML = '';
+    if (lastBox) lastBox.innerHTML = '';
     return;
   }
 
@@ -193,6 +198,40 @@ function renderHome() {
         <button class="btn btn-primary" data-act="startTranslate">${ICON.sparkle}開始翻譯（共 ${n} 張）</button>
         ${n < MAX_IMAGES ? `<button class="btn btn-secondary btn-sm" data-act="pickGallery">${ICON.gallery}從相簿再加入</button>` : ''}
       </div>`;
+  }
+
+  if (lastBox) {
+    const last = !n ? loadLastMenu() : null;
+    if (last) {
+      let lCount = 0; let lSub = 0;
+      for (const it of last.menu.items || []) {
+        const q = last.qty?.[it.id] || 0;
+        if (!q) continue;
+        lCount += q;
+        const p = Object.prototype.hasOwnProperty.call(last.overrides || {}, it.id) ? last.overrides[it.id] : it.price;
+        if (p != null) lSub += p * q;
+      }
+      const lCur = (last.menu.currency || COUNTRIES[last.country]?.currency || C().currency).toUpperCase();
+      const lSym = last.menu.currencySymbol || curInfo(lCur)?.symbol || lCur;
+      const meta = lCount
+        ? `上次已點 ${lCount} 份 · ${fmtLocalBy(lSub, lCur, lSym)}`
+        : `共 ${last.menu.items.length} 道已翻譯菜色`;
+      lastBox.innerHTML = `<div class="resume-wrap">
+        <div class="resume-card">
+          <button class="resume-main" data-act="resumeLastMenu">
+            <div class="resume-eyebrow">上次菜單 · ${fmtShortDate(last.savedAt)}</div>
+            <div class="resume-title">${esc(last.menu.restaurantNameOriginal || '本日菜單')}</div>
+            <div class="resume-meta">${meta}</div>
+          </button>
+          <div class="resume-actions">
+            <button class="resume-cta" data-act="resumeLastMenu">繼續加點${ICON.chevronRight}</button>
+            <button class="resume-close" data-act="dismissLastMenu" aria-label="移除上次菜單快捷卡片">×</button>
+          </div>
+        </div>
+      </div>`;
+    } else {
+      lastBox.innerHTML = '';
+    }
   }
 }
 
@@ -736,7 +775,7 @@ function renderStaff() {
       <button class="s-pick" data-act="toggleStaffCheck" data-id="${esc(it.id)}" aria-pressed="${chk}">
         <span class="s-chk" aria-hidden="true">✓</span>
         <span class="q">${q} ×</span>
-        <div class="nm">${esc(name)}${chk ? '<span class="ok-tag">已點 OK</span>' : ''}<div class="zhs">${esc(it.translatedName)}</div></div>
+        <div class="nm">${esc(name)}<div class="zhs">${esc(it.translatedName)}</div></div>
       </button>
       <button class="speaker${playing ? ' playing' : ''}" data-act="say" data-key="${esc(key)}" data-say="${esc(q + ' ' + name)}" aria-label="${playing ? '停止朗讀' : '朗讀'}" aria-pressed="${playing}">${playing ? ICON.stop : ICON.speaker}</button></div>`;
   }).join('');
@@ -1046,6 +1085,7 @@ function buildCurrentOrderRecord() {
 }
 
 function saveCurrentToHistory() {
+  saveLastMenu(state);
   const rec = buildCurrentOrderRecord();
   if (rec) upsertHistoryRecord(rec);
   return rec;
@@ -1139,6 +1179,7 @@ const actions = {
   googleLogin, googleLogout,
   removeImg: (el) => { state.images = state.images.filter((i) => i.id !== el.dataset.id); saveImages(); renderHome(); },
   pickCountry: (el) => {
+    stopSpeech();
     state.country = el.dataset.code;
     LS.set('ms.country', state.country);
     if (!state.menu) {
@@ -1150,11 +1191,37 @@ const actions = {
     renderCurrent();
     toast(`已切換為 ${C().name}（預設 ${C().currency}）`);
   },
+  resumeLastMenu: () => {
+    const last = loadLastMenu();
+    if (!last) { toast('找不到上次的菜單紀錄'); renderHome(); return; }
+    if (last.country && COUNTRIES[last.country]) {
+      state.country = last.country;
+      LS.set('ms.country', state.country);
+    }
+    state.menu = last.menu;
+    state.sessionId = last.sessionId || `ord-${Date.now()}-${uid()}`;
+    state.qty = { ...(last.qty || {}) };
+    state.overrides = { ...(last.overrides || {}) };
+    state.tipPct = typeof last.tipPct === 'number' ? last.tipPct : (C().defaultTip ?? 10);
+    state.tipCustomMode = false;
+    state.staffChecked = { ...(last.staffChecked || {}) };
+    state.onlySelected = false;
+    saveSession();
+    renderFlags();
+    show('menu');
+    toast('已恢復上次菜單，可直接繼續加點');
+  },
+  dismissLastMenu: () => {
+    clearLastMenu();
+    renderHome();
+  },
   resetRates: () => { state.rates = defaultRates(); LS.set('ms.currencyRates', state.rates); openSettings(); renderCurrent(); toast('已恢復預設匯率'); },
   newMenu: () => {
     if (calc().count) {
       if (!confirm('目前的點餐內容會被清除，確定要拍新菜單嗎？')) return;
       saveCurrentToHistory();
+    } else if (state.menu) {
+      saveLastMenu(state);
     }
     state.menu = null;
     state.sessionId = null;

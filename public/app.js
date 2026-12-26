@@ -777,9 +777,9 @@ function renderStaff() {
         <span class="q">${q} ×</span>
         <div class="nm">${esc(name)}<div class="zhs">${esc(it.translatedName)}</div></div>
       </button>
-      <button class="speaker${playing ? ' playing' : ''}" data-act="say" data-key="${esc(key)}" data-say="${esc(q + ' ' + name)}" aria-label="${playing ? '停止朗讀' : '朗讀'}" aria-pressed="${playing}">${playing ? ICON.stop : ICON.speaker}</button></div>`;
+      <button class="speaker${playing ? ' playing' : ''}" data-act="say" data-key="${esc(key)}" data-say="${esc(name)}" aria-label="${playing ? '停止朗讀' : '朗讀'}" aria-pressed="${playing}">${playing ? ICON.stop : ICON.speaker}</button></div>`;
   }).join('');
-  const allText = items.map((it) => `${state.qty[it.id]} ${it.originalName || it.translatedName}`).join('. ');
+  const allText = items.map((it) => it.originalName || it.translatedName).join('. ');
   const allPlaying = state.speakingKey === 'staff-all';
   const rest = state.menu?.restaurantNameOriginal;
   const thanks = c.thanksPhrase || { k: '謝謝', p: 'Thank you!' };
@@ -882,9 +882,6 @@ function speak(text, key = null) {
   }
   const lang = C().lang;
   speechSynthesis.cancel();
-  state.speakingKey = key;
-  rerenderSpeechScreen();
-
   const u = new SpeechSynthesisUtterance(text);
   u.lang = lang;
   u.rate = 0.9;
@@ -899,7 +896,9 @@ function speak(text, key = null) {
   };
   u.onend = clearIfSame;
   u.onerror = clearIfSame;
+  state.speakingKey = key;
   speechSynthesis.speak(u);
+  rerenderSpeechScreen();
 }
 
 /* ======================= Sheets ======================= */

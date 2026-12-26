@@ -1,5 +1,5 @@
 // 極簡離線殼：線上優先拿最新版（確保部署即時生效），離線時自動用快取開啟已翻譯菜單與點餐頁。
-const CACHE = 'menu-shell-v10';
+const CACHE = 'menu-shell-v11';
 const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/js/config.js', '/js/storage.js', '/js/api.js', '/js/receipt.js', '/manifest.json', '/icon.png'];
 
 self.addEventListener('install', (e) => {

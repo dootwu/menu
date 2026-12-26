@@ -760,6 +760,18 @@ function renderOrder() {
   });
 }
 
+function sayItemText(q, name) {
+  if (q <= 1) return name;
+  switch (state.country) {
+    case 'AT':
+    case 'DE': return `${q} mal ${name}`;
+    case 'CZ': return `${q} krát ${name}`;
+    case 'HU': return `${q} adag ${name}`;
+    case 'IT': return `${q} porzioni di ${name}`;
+    default:   return `${q} ${name}`;
+  }
+}
+
 /* ======================= Screen 4: Staff ======================= */
 function renderStaff() {
   const c = C();
@@ -777,9 +789,9 @@ function renderStaff() {
         <span class="q">${q} ×</span>
         <div class="nm">${esc(name)}<div class="zhs">${esc(it.translatedName)}</div></div>
       </button>
-      <button class="speaker${playing ? ' playing' : ''}" data-act="say" data-key="${esc(key)}" data-say="${esc(name)}" aria-label="${playing ? '停止朗讀' : '朗讀'}" aria-pressed="${playing}">${playing ? ICON.stop : ICON.speaker}</button></div>`;
+      <button class="speaker${playing ? ' playing' : ''}" data-act="say" data-key="${esc(key)}" data-say="${esc(sayItemText(q, name))}" aria-label="${playing ? '停止朗讀' : '朗讀'}" aria-pressed="${playing}">${playing ? ICON.stop : ICON.speaker}</button></div>`;
   }).join('');
-  const allText = items.map((it) => it.originalName || it.translatedName).join('. ');
+  const allText = items.map((it) => sayItemText(state.qty[it.id], it.originalName || it.translatedName)).join('. ');
   const allPlaying = state.speakingKey === 'staff-all';
   const rest = state.menu?.restaurantNameOriginal;
   const thanks = c.thanksPhrase || { k: '謝謝', p: 'Thank you!' };
@@ -1130,15 +1142,20 @@ function openHistoryDetail(id) {
       <div><b>${it.qty} ×</b> ${esc(it.translatedName)}${it.originalName ? `<span class="orig">${esc(it.originalName)}</span>` : ''}</div>
       <div class="p">${it.price == null ? '未計價' : fmtLocalBy(it.price * it.qty, rec.currency, rec.currencySymbol)}</div>
     </div>`).join('');
-  const per = rec.people > 1 ? ` · ${rec.people} 人平分約 ${fmtLocalBy(rec.total / rec.people, rec.currency, rec.currencySymbol)}` : '';
-  openSheet(`<h3>${esc(rec.restaurantName)}</h3>
+  const perAmt = rec.people > 1 ? rec.total / rec.people : null;
+  const per = perAmt != null
+    ? ` · ${rec.people} 人平分約 ${fmtLocalBy(perAmt, rec.currency, rec.currencySymbol)}（≈ ${fmtTWD(perAmt * rec.rate)}）`
+    : '';
+  openSheet(`<div class="sheet-head">
+      <h3>${esc(rec.restaurantName)}</h3>
+      <button class="icon-btn sheet-head-act" data-act="exportHistoryReceipt" data-id="${esc(rec.id)}" aria-label="存帳單圖">${ICON.download}</button>
+    </div>
     <p class="muted" style="margin:0">${fmtShortDate(rec.savedAt)} · ${rec.count} 份${rec.tipPct ? ` · 小費 ${rec.tipPct}%` : ''}${per}</p>
     <div class="hist-items">${rows}</div>
     <p style="margin:12px 0 0;text-align:right;font-weight:700;color:var(--paper)">總計 ${fmtLocalBy(rec.total, rec.currency, rec.currencySymbol)} <span class="muted">（≈ ${fmtTWD(rec.total * rec.rate)}）</span></p>
-    <div class="sheet-actions">
-      <button class="btn btn-ghost btn-sm" style="width:auto" data-act="openHistory">返回</button>
-      <button class="btn btn-ghost btn-sm" style="width:auto;color:#E3B4BA" data-act="deleteHistory" data-id="${esc(rec.id)}">刪除</button>
-      <button class="btn btn-primary btn-sm" data-act="exportHistoryReceipt" data-id="${esc(rec.id)}">${ICON.download}存帳單圖</button>
+    <div class="sheet-actions sheet-actions-row">
+      <button class="btn btn-secondary btn-sm" data-act="openHistory">返回列表</button>
+      <button class="btn btn-ghost btn-sm btn-danger-ghost" data-act="deleteHistory" data-id="${esc(rec.id)}">刪除紀錄</button>
     </div>`);
 }
 
@@ -1165,7 +1182,12 @@ const actions = {
     toast('已取消翻譯');
   },
   openHistoryDetail: (el) => openHistoryDetail(el.dataset.id),
-  deleteHistory: (el) => { deleteHistoryRecord(el.dataset.id); toast('已刪除紀錄'); openHistory(); },
+  deleteHistory: (el) => {
+    if (!confirm('確定要刪除這筆歷史點餐紀錄嗎？')) return;
+    deleteHistoryRecord(el.dataset.id);
+    toast('已刪除紀錄');
+    openHistory();
+  },
   exportHistoryReceipt: (el) => { const rec = loadHistory().find((r) => r.id === el.dataset.id); handleExportReceipt(rec); },
   saveReceipt: () => { const rec = saveCurrentToHistory(); handleExportReceipt(rec); },
   dismissFailed: () => { state.failedPages = []; renderMenu({ animate: false }); },

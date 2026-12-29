@@ -24,7 +24,7 @@ import {
 import { exportReceiptPng } from './js/receipt.js';
 import {
   compress,
-  toAiBase64,
+  toAiImage,
   parseSinglePage,
   runPool,
   mergeMenus,
@@ -187,15 +187,16 @@ function renderHome() {
         <button class="btn btn-secondary" data-act="pickGallery">${ICON.gallery}從相簿上傳（可多選）</button>
       </div>`;
   } else {
+    const { ready, busy } = prefetchSummary();
     const thumbs = state.images.map((im, i) => `
-      <div class="thumb"><button class="thumb-img" data-act="previewImg" data-idx="${i}" aria-label="放大檢視第 ${i + 1} 張"><img src="${im.dataUrl}" alt="菜單第 ${i + 1} 張"></button><span class="idx">${i + 1}</span>
+      <div class="thumb" data-img-id="${esc(im.id)}"><button class="thumb-img" data-act="previewImg" data-idx="${i}" aria-label="放大檢視第 ${i + 1} 張"><img src="${im.dataUrl}" alt="菜單第 ${i + 1} 張"></button><span class="idx">${i + 1}</span>${thumbBadgeHtml(im.id)}
         <button class="del" data-act="removeImg" data-id="${im.id}" aria-label="刪除第 ${i + 1} 張">×</button></div>`).join('');
     const addTile = n < MAX_IMAGES ? `<button class="thumb-add" data-act="pickCamera">${ICON.plus}補拍</button>` : '';
     up.innerHTML = `
-      <div class="thumb-hint"><span>已選 ${n} / ${MAX_IMAGES} 張</span><span>點圖放大檢查 · 點 × 刪除</span></div>
+      <div class="thumb-hint"><span id="homeHintLeft">${homeHintText(n, ready, busy)}</span><span>點圖放大檢查 · 點 × 刪除</span></div>
       <div class="thumbs">${thumbs}${addTile}</div>
       <div class="upload-actions">
-        <button class="btn btn-primary" data-act="startTranslate">${ICON.sparkle}開始翻譯（共 ${n} 張）</button>
+        <button class="btn btn-primary" id="startTranslateBtn" data-act="startTranslate">${startBtnHtml(n, ready)}</button>
         ${n < MAX_IMAGES ? `<button class="btn btn-secondary btn-sm" data-act="pickGallery">${ICON.gallery}從相簿再加入</button>` : ''}
       </div>`;
   }
@@ -235,6 +236,157 @@ function renderHome() {
   }
 }
 
+/* ======================= Background Prefetch ======================= */
+// 拍完／選圖後立刻在背景翻譯，按「開始翻譯」時直接沿用已完成或進行中的結果
+const prefetchJobs = new Map(); // id -> { id, im, country, status, ctrl, promise, data, error, adopted }
+const prefetchQueue = [];
+let prefetchActive = 0;
+
+function prefetchSummary(images = state.images) {
+  let ready = 0;
+  let busy = 0;
+  for (const im of images) {
+    const j = prefetchJobs.get(im.id);
+    if (!j || j.country !== state.country) continue;
+    if (j.status === 'done') ready++;
+    else if (j.status === 'running' || j.status === 'queued') busy++;
+  }
+  return { ready, busy, total: images.length };
+}
+
+function thumbBadgeHtml(id) {
+  const j = prefetchJobs.get(id);
+  if (!j || j.country !== state.country) return '';
+  if (j.status === 'done') return '<span class="st ready" aria-label="已完成翻譯">✓</span>';
+  if (j.status === 'running' || j.status === 'queued') return '<span class="st busy" aria-label="背景預翻中"></span>';
+  return '';
+}
+
+function homeHintText(n, ready, busy) {
+  if (ready === n && n > 0) return `已選 ${n} / ${MAX_IMAGES} 張 · 全部就緒`;
+  if (busy > 0 || ready > 0) return `已選 ${n} / ${MAX_IMAGES} 張 · 背景預翻中`;
+  return `已選 ${n} / ${MAX_IMAGES} 張`;
+}
+
+function startBtnHtml(n, ready) {
+  if (ready === n && n > 0) return `${ICON.sparkle}查看翻譯菜單（${n} 張已就緒）`;
+  if (ready > 0) return `${ICON.sparkle}查看翻譯菜單（${ready} / ${n} 張已就緒）`;
+  return `${ICON.sparkle}開始翻譯（共 ${n} 張）`;
+}
+
+function syncHomePrefetchUi() {
+  if (state.screen !== 'home' || !state.images.length) return;
+  const { ready, busy, total } = prefetchSummary();
+  const hint = $('#homeHintLeft');
+  if (hint) hint.textContent = homeHintText(total, ready, busy);
+  const btn = $('#startTranslateBtn');
+  if (btn) btn.innerHTML = startBtnHtml(total, ready);
+  for (const im of state.images) {
+    const tile = document.querySelector(`.thumb[data-img-id="${CSS.escape(im.id)}"]`);
+    if (!tile) continue;
+    const old = tile.querySelector('.st');
+    const html = thumbBadgeHtml(im.id);
+    if (!html) {
+      old?.remove();
+    } else if (old) {
+      old.outerHTML = html;
+    } else {
+      tile.insertAdjacentHTML('beforeend', html);
+    }
+  }
+}
+
+function cancelPrefetch(id) {
+  const job = prefetchJobs.get(id);
+  if (!job) return;
+  prefetchJobs.delete(id);
+  const qi = prefetchQueue.indexOf(job);
+  if (qi !== -1) prefetchQueue.splice(qi, 1);
+  if (job.status === 'running') job.ctrl?.abort();
+}
+
+function clearAllPrefetch() {
+  prefetchQueue.length = 0;
+  for (const job of prefetchJobs.values()) {
+    if (job.status === 'running') job.ctrl?.abort();
+  }
+  prefetchJobs.clear();
+}
+
+function pumpPrefetch() {
+  while (prefetchActive < MAX_CONCURRENCY && prefetchQueue.length) {
+    const job = prefetchQueue.shift();
+    if (prefetchJobs.get(job.id) !== job) continue;
+    job.status = 'running';
+    job.ctrl = new AbortController();
+    prefetchActive++;
+    const p = (async () => {
+      const imgPayload = await toAiImage(job.im.dataUrl);
+      if (job.ctrl.signal.aborted) {
+        const e = new Error('aborted');
+        e.name = 'AbortError';
+        throw e;
+      }
+      return parseSinglePage(imgPayload, job.country, job.ctrl.signal);
+    })();
+    job.promise = p;
+    p.then(
+      (data) => {
+        prefetchActive = Math.max(0, prefetchActive - 1);
+        if (prefetchJobs.get(job.id) === job && !job.ctrl.signal.aborted) {
+          job.status = 'done';
+          job.data = data;
+          if (!job.adopted) syncHomePrefetchUi();
+        }
+        pumpPrefetch();
+      },
+      (err) => {
+        prefetchActive = Math.max(0, prefetchActive - 1);
+        const aborted = err?.name === 'AbortError' || job.ctrl.signal.aborted;
+        if (prefetchJobs.get(job.id) === job) {
+          if (aborted) {
+            prefetchJobs.delete(job.id);
+          } else if (err?.status === 401 && !job.adopted) {
+            clearAllPrefetch();
+            clearLocalUser();
+            toast(err.message || '請先使用 Google 帳號登入');
+            return;
+          } else {
+            job.status = 'error';
+            job.error = err;
+          }
+          if (!job.adopted) syncHomePrefetchUi();
+        }
+        pumpPrefetch();
+      },
+    );
+  }
+}
+
+function enqueuePrefetch(im) {
+  if (!isAuthed() || state.menu) return;
+  const existing = prefetchJobs.get(im.id);
+  if (existing && existing.country === state.country && (existing.status === 'queued' || existing.status === 'running' || existing.status === 'done')) {
+    return;
+  }
+  cancelPrefetch(im.id);
+  const job = {
+    id: im.id,
+    im,
+    country: state.country,
+    status: 'queued',
+    ctrl: null,
+    promise: null,
+    data: null,
+    error: null,
+    adopted: false,
+  };
+  prefetchJobs.set(im.id, job);
+  prefetchQueue.push(job);
+  syncHomePrefetchUi();
+  pumpPrefetch();
+}
+
 async function handleFiles(list) {
   const files = [...list].filter((f) => f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name));
   if (!files.length) return;
@@ -256,12 +408,17 @@ async function handleFiles(list) {
   if (files.length > room) toast(`最多 ${MAX_IMAGES} 張，已加入前 ${room} 張`);
   let failed = 0;
   for (const f of files.slice(0, room)) {
-    try { state.images.push({ id: uid(), dataUrl: await compress(f) }); }
-    catch { failed++; }
+    try {
+      const im = { id: uid(), dataUrl: await compress(f) };
+      state.images.push(im);
+      saveImages();
+      renderHome();
+      enqueuePrefetch(im);
+    } catch {
+      failed++;
+    }
   }
   if (failed) toast(`有 ${failed} 張圖片無法讀取，請改用 JPEG 或重拍`);
-  saveImages();
-  renderHome();
 }
 
 let activeTranslateCtrl = null;
@@ -277,7 +434,7 @@ function startLoadingTimer() {
   loadingTimerId = setInterval(() => {
     const sec = Math.floor((Date.now() - started) / 1000);
     if (timerEl) timerEl.textContent = `已處理 ${sec} 秒`;
-    if (sec >= 15 && !hedgedHint && textEl) {
+    if (sec >= 10 && !hedgedHint && textEl) {
       hedgedHint = true;
       textEl.textContent = '菜單內容較多，已啟動備援模型加速中…';
     }
@@ -301,10 +458,31 @@ async function translateBatch(imgList, { append = false, isRetry = false } = {})
   const ctrl = new AbortController();
   activeTranslateCtrl = ctrl;
 
-  loadingText.textContent = total > 1 ? `正在優化並準備翻譯 ${total} 張菜單…` : '正在優化菜單照片…';
-  showLoading(true);
-  startLoadingTimer();
   if (!isRetry && !append) state.failedPages = [];
+
+  // 接手背景預翻結果：已完成直接採用、進行中直接等待、排隊中的移出背景佇列改由本次翻譯執行
+  const ready = [];
+  const running = [];
+  const fresh = [];
+  for (const im of imgList) {
+    const job = (!append && !isRetry) ? prefetchJobs.get(im.id) : null;
+    if (job && job.country === state.country && job.status === 'done' && job.data) {
+      ready.push({ im, data: job.data });
+      prefetchJobs.delete(im.id);
+    } else if (job && job.country === state.country && job.status === 'running' && job.promise) {
+      job.adopted = true;
+      running.push({ im, job });
+    } else {
+      if (job) {
+        const qi = prefetchQueue.indexOf(job);
+        if (qi !== -1) prefetchQueue.splice(qi, 1);
+        if (job.status !== 'running') prefetchJobs.delete(im.id);
+        else cancelPrefetch(im.id);
+      }
+      fresh.push({ im, job: null });
+    }
+  }
+  const pending = [...running, ...fresh];
 
   let openedEarly = false;
   let okCount = 0;
@@ -313,39 +491,77 @@ async function translateBatch(imgList, { append = false, isRetry = false } = {})
   const okPages = [];
   const okImgs = [];
   const failedImgs = [];
+  let remaining = pending.length;
+
+  const updateBg = () => {
+    if (!openedEarly) return;
+    if (remaining > 0) {
+      bg.textContent = `其餘 ${remaining} / ${total} 頁翻譯中，完成會自動接在下方…`;
+      bg.classList.remove('hidden');
+    } else {
+      bg.classList.add('hidden');
+    }
+  };
 
   try {
-    const payloads = await Promise.all(imgList.map((im) => toAiBase64(im.dataUrl)));
-    if (ctrl.signal.aborted) return;
-
-    loadingText.textContent = total > 1 ? `AI 辨識翻譯中（0 / ${total} 張）…` : 'AI 辨識菜名與價格中，約需 4–12 秒';
-    let remaining = total;
-
-    const updateBg = () => {
-      if (!openedEarly) return;
-      if (remaining > 0) {
-        bg.textContent = `其餘 ${remaining} / ${total} 頁翻譯中，完成會自動接在下方…`;
-        bg.classList.remove('hidden');
+    if (ready.length) {
+      const readyPages = ready.map((r) => r.data);
+      const initialMerged = readyPages.length === 1 ? readyPages[0] : mergeMenus(readyPages);
+      okCount += ready.length;
+      ready.forEach((r) => okImgs.push(r.im));
+      if (!append && initialMerged.items.length > 0) {
+        openedEarly = true;
+        acceptMenu(initialMerged);
+        if (!pending.length) return;
+        updateBg();
       } else {
-        bg.classList.add('hidden');
+        okPages.push(...readyPages);
       }
-    };
+    }
 
-    await runPool(payloads, MAX_CONCURRENCY, async (b64, idx) => {
+    if (!openedEarly) {
+      loadingText.textContent = total > 1
+        ? `AI 辨識翻譯中（${okCount} / ${total} 張）…`
+        : 'AI 辨識菜名與價格中，約需 4–12 秒';
+      showLoading(true);
+      startLoadingTimer();
+    }
+
+    await runPool(pending, MAX_CONCURRENCY, async ({ im, job }) => {
       if (ctrl.signal.aborted) return;
       try {
-        const page = await parseSinglePage(b64, state.country, ctrl.signal);
+        let page;
+        if (job) {
+          const onAbort = () => job.ctrl?.abort();
+          ctrl.signal.addEventListener('abort', onAbort, { once: true });
+          try {
+            page = await job.promise;
+          } finally {
+            ctrl.signal.removeEventListener('abort', onAbort);
+            prefetchJobs.delete(im.id);
+          }
+        } else {
+          const imgPayload = await toAiImage(im.dataUrl);
+          if (ctrl.signal.aborted) return;
+          page = await parseSinglePage(imgPayload, state.country, ctrl.signal);
+        }
         if (ctrl.signal.aborted) return;
         okCount++;
-        okImgs.push(imgList[idx]);
+        okImgs.push(im);
         remaining--;
         if (!append && total > 1) {
           if (!openedEarly) {
-            openedEarly = true;
-            stopLoadingTimer();
-            showLoading(false);
-            acceptMenu(page);
-            updateBg();
+            const seed = okPages.length ? mergeMenus([...okPages, page]) : page;
+            if (seed.items.length > 0) {
+              openedEarly = true;
+              okPages.length = 0;
+              stopLoadingTimer();
+              showLoading(false);
+              acceptMenu(seed);
+              updateBg();
+            } else {
+              okPages.push(page);
+            }
           } else if (state.menu) {
             const y = window.scrollY;
             appendToMenu([page]);
@@ -363,7 +579,7 @@ async function translateBatch(imgList, { append = false, isRetry = false } = {})
       } catch (err) {
         if (err?.name === 'AbortError' || ctrl.signal.aborted) return;
         errCount++;
-        failedImgs.push(imgList[idx]);
+        failedImgs.push(im);
         remaining--;
         if (!firstErr) firstErr = err;
         updateBg();
@@ -413,6 +629,7 @@ async function translateBatch(imgList, { append = false, isRetry = false } = {})
     stopLoadingTimer();
     bg.classList.add('hidden');
     showLoading(false);
+    if (state.screen === 'home') syncHomePrefetchUi();
   }
 }
 
@@ -1021,6 +1238,7 @@ function zoomLb(f) {
 
 /* ======================= Auth (Google Whitelist) ======================= */
 function clearLocalUser() {
+  clearAllPrefetch();
   state.user = null;
   LS.del('ms.user');
   renderCurrent();
@@ -1198,14 +1416,26 @@ const actions = {
   appendCamera: () => { state.appendMode = true; $('#camInput').click(); },
   appendGallery: () => { state.appendMode = true; $('#galInput').click(); },
   googleLogin, googleLogout,
-  removeImg: (el) => { state.images = state.images.filter((i) => i.id !== el.dataset.id); saveImages(); renderHome(); },
+  removeImg: (el) => {
+    cancelPrefetch(el.dataset.id);
+    state.images = state.images.filter((i) => i.id !== el.dataset.id);
+    saveImages();
+    renderHome();
+  },
   pickCountry: (el) => {
+    const nextCode = el.dataset.code;
+    const changed = nextCode !== state.country;
     stopSpeech();
-    state.country = el.dataset.code;
+    state.country = nextCode;
     LS.set('ms.country', state.country);
     if (!state.menu) {
       state.tipPct = C().defaultTip ?? 10;
       state.tipCustomMode = false;
+      if (changed && state.images.length) {
+        const hadPrefetch = state.images.some((im) => prefetchJobs.has(im.id));
+        clearAllPrefetch();
+        if (hadPrefetch && isAuthed()) state.images.forEach((im) => enqueuePrefetch(im));
+      }
     }
     closeSheet();
     renderFlags();
@@ -1215,6 +1445,7 @@ const actions = {
   resumeLastMenu: () => {
     const last = loadLastMenu();
     if (!last) { toast('找不到上次的菜單紀錄'); renderHome(); return; }
+    clearAllPrefetch();
     if (last.country && COUNTRIES[last.country]) {
       state.country = last.country;
       LS.set('ms.country', state.country);
@@ -1244,6 +1475,8 @@ const actions = {
     } else if (state.menu) {
       saveLastMenu(state);
     }
+    if (activeTranslateCtrl) activeTranslateCtrl.abort();
+    clearAllPrefetch();
     state.menu = null;
     state.sessionId = null;
     state.qty = {};
@@ -1310,6 +1543,8 @@ const actions = {
     if (!confirm('完成本次點餐並回首頁？\n（點餐明細已自動保存至歷史紀錄）')) return;
     stopSpeech();
     saveCurrentToHistory();
+    if (activeTranslateCtrl) activeTranslateCtrl.abort();
+    clearAllPrefetch();
     state.menu = null;
     state.sessionId = null;
     state.qty = {};

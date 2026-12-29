@@ -23,7 +23,7 @@ const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp'];
 
 // 時間預算（Vercel maxDuration = 60s，留緩衝給驗證與回傳）
 const DEADLINE_MS = 52_000;   // 整體最長等待
-const HEDGE_MS = 15_000;      // 主模型超過這麼久沒回，就同時再送一個備援模型，誰先回用誰
+const HEDGE_MS = 10_000;      // 主模型超過這麼久沒回，就同時再送一個備援模型，誰先回用誰
 const RETRY_DELAY_MS = 1_200; // 503/429 後隔多久換下一個
 const MIN_START_MS = 4_000;   // 剩餘時間不到這個就不再發新請求
 
@@ -36,10 +36,27 @@ export const COUNTRY = {
   IT: { zh: '義大利', name: 'Italy', language: 'Italian', currency: 'EUR', symbol: '€' },
 };
 
-const ITEM_FIELDS = ['c', 'o', 't', 'd', 'p'];
-const TOP_FIELDS = ['ro', 'cu', 'cs', 'sc', 'it'];
+export const CATEGORIES = [
+  '前菜',
+  '沙拉',
+  '湯品',
+  '主菜',
+  '麵飯',
+  '披薩',
+  '配菜',
+  '甜點',
+  '無酒精飲料',
+  '咖啡茶',
+  '啤酒',
+  '酒類',
+  '其他',
+];
 
-// 送給 Gemini 用極短 key 省輸出 token 與時間，normalize() 再轉回完整欄位名
+const ITEM_FIELDS = ['o', 't', 'd', 'p'];
+const GROUP_FIELDS = ['c', 'it'];
+const TOP_FIELDS = ['ro', 'cu', 'cs', 'sc', 'g'];
+
+// 送給 Gemini 用極短 key 與分類分組省輸出 token 與時間，normalize() 再展平並轉回完整欄位名
 const RESPONSE_SCHEMA = {
   type: 'OBJECT',
   properties: {
@@ -47,19 +64,29 @@ const RESPONSE_SCHEMA = {
     cu: { type: 'STRING' },
     cs: { type: 'STRING' },
     sc: { type: 'STRING', nullable: true },
-    it: {
+    g: {
       type: 'ARRAY',
       items: {
         type: 'OBJECT',
         properties: {
-          c: { type: 'STRING' },
-          o: { type: 'STRING' },
-          t: { type: 'STRING' },
-          d: { type: 'STRING' },
-          p: { type: 'NUMBER', nullable: true },
+          c: { type: 'STRING', enum: CATEGORIES },
+          it: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                o: { type: 'STRING' },
+                t: { type: 'STRING' },
+                d: { type: 'STRING', nullable: true },
+                p: { type: 'NUMBER', nullable: true },
+              },
+              required: ITEM_FIELDS,
+              propertyOrdering: ITEM_FIELDS,
+            },
+          },
         },
-        required: ITEM_FIELDS,
-        propertyOrdering: ITEM_FIELDS,
+        required: GROUP_FIELDS,
+        propertyOrdering: GROUP_FIELDS,
       },
     },
   },
@@ -70,10 +97,14 @@ const RESPONSE_SCHEMA = {
 function buildPrompt(c) {
   return `你是餐廳菜單翻譯助理。請以這張菜單照片的**實際內容**為準，自動辨識菜單的真實語言、菜名與幣別（使用者目前選擇的參考國家為「${c.zh} / ${c.name}」，僅在菜單完全無法判斷幣別時作為最後預設）。
 
-重要幣別與數字格式規則：
+重要幣別、數字與歐洲菜單規則：
 - 優先採用菜單上實際標示的貨幣符號或代碼（如 € / EUR、$ / USD、Kč / CZK、Ft / HUF、£ / GBP 等）。
 - 若菜單沒印幣別符號，請依菜名語言與價格量級推斷：例如匈牙利文且價格多為數百至數千 → HUF（Ft）；捷克文且價格多為數十至數百 → CZK（Kč）；德文／義文且價格多為個位至十位數 → EUR（€）；完全無法判斷時才使用預設 ${c.currency}（${c.symbol}）。
 - 千分位與小數點規則：歐洲菜單（特別是匈牙利 HUF、捷克 CZK）常使用點號「.」或空格當作千分位分隔符，例如 3.900、6.500、10.900、2 890 代表的是整數 3900、6500、10900、2890，絕對不是小數 3.9 或 10.9！只有歐元／美金／英鎊等幣別的小數點後兩位（如 12,50、12.50）才是小數。
+- 多份量／多價格拆項：若同一道菜或飲料有多種尺寸、容量或份量價格（如啤酒 0.3L / 0.5L、小／大份、單點／套餐），請拆成獨立項目，並將份量寫入 o 與 t（例：o 填 "Pilsner Urquell 0.3L"、t 填 "皮爾森啤酒 0.3L"）。
+- 忽略歐盟過敏原代碼：菜名旁標示的過敏原編號或字母（如 (1,3,7)、1, 3, 7, 9、A, C, G）請忽略，切勿混入 o、t，更不可誤判為價格或份量。
+- 計重計價標註：若價格為依重量計價（如 per 100g、10 dkg、je 100g），請在 t 或 d 註明「每100g計價」。
+- 保留品項編號：若菜單原文菜名前印有編號（如 12.、B3.），請保留在 o 開頭，方便核對與點餐。
 
 請由上到下逐行完整辨識並列出照片中每一道可點的餐點與飲料，絕對不可省略、跳過或摘要。
 只輸出精簡 JSON，欄位對照如下：
@@ -81,12 +112,13 @@ function buildPrompt(c) {
 - cu：實際幣別代碼（如 EUR / HUF / CZK / USD / GBP；真的無法判斷才填 ${c.currency}）
 - cs：實際幣別符號（如 € / Ft / Kč / $ / £；真的無法判斷才填 ${c.symbol}）
 - sc：服務費／小費規定繁中簡述（沒有填 null）
-- it：餐點陣列（完整保留每一道），每項包含：
-  - c：繁體中文分類（如：前菜、主菜、湯品、甜點、飲料、啤酒）
-  - o：原文菜名與份量（完整保留菜單原文與變音符號，不要翻譯）
-  - t：簡短繁體中文菜名
-  - d：20 字內繁體中文簡述主要食材、作法或口味（不重複菜名）
-  - p：純數字價格（看不清楚填 null）`;
+- g：依分類分組的餐點陣列（完整保留每一道），每組包含：
+  - c：固定繁體中文分類（僅限：${CATEGORIES.join('、')}）
+  - it：該分類下的餐點陣列，每項包含：
+    - o：原文菜名與份量（完整保留菜單原文、變音符號與品項編號，不要翻譯，不要含過敏原代碼）
+    - t：簡短繁體中文菜名（含份量／尺寸）
+    - d：僅在菜名無法直接看出主要食材、作法或口味時，用 15 字內繁體中文簡述（不重複菜名）；若菜名本身已明確（如可樂、氣泡水、拿鐵、薯條等），填 null
+    - p：純數字價格（看不清楚填 null）`;
 }
 
 export function getModels() {
@@ -254,7 +286,14 @@ function cleanStr(v) {
 }
 
 export function normalize(raw, c) {
-  const items = Array.isArray(raw?.it) ? raw.it : [];
+  const items = Array.isArray(raw?.g)
+    ? raw.g.flatMap((grp) => {
+        const cat = cleanStr(grp?.c) || '其他';
+        return (Array.isArray(grp?.it) ? grp.it : [])
+          .filter((it) => it && typeof it === 'object')
+          .map((it) => ({ ...it, c: cleanStr(it.c) || cat }));
+      })
+    : (Array.isArray(raw?.it) ? raw.it : []);
   const currency = (cleanStr(raw?.cu) || c.currency).toUpperCase();
   const currencySymbol = cleanStr(raw?.cs) || c.symbol;
   return {

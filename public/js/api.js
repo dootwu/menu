@@ -1,4 +1,4 @@
-import { MAX_EDGE, JPEG_QUALITY, AI_CONTRAST } from './config.js';
+import { MAX_EDGE, JPEG_QUALITY } from './config.js';
 
 export function loadImg(src) {
   return new Promise((resolve, reject) => {
@@ -22,6 +22,8 @@ export async function compress(file) {
     cv.width = cw;
     cv.height = ch;
     const ctx = cv.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, cw, ch);
     ctx.drawImage(img, 0, 0, cw, ch);
@@ -31,7 +33,13 @@ export async function compress(file) {
   }
 }
 
-export async function toAiBase64(dataUrl) {
+const SUPPORTED_DATA_URL = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/i;
+
+export async function toAiImage(dataUrl) {
+  const m = SUPPORTED_DATA_URL.exec(dataUrl || '');
+  if (m) return { mimeType: m[1].toLowerCase(), data: m[2] };
+
+  // Fallback for non-standard data URLs: single-pass color JPEG encode
   const img = await loadImg(dataUrl);
   const w = img.naturalWidth;
   const h = img.naturalHeight;
@@ -41,29 +49,26 @@ export async function toAiBase64(dataUrl) {
   const cv = document.createElement('canvas');
   cv.width = cw;
   cv.height = ch;
-  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  const ctx = cv.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, cw, ch);
   ctx.drawImage(img, 0, 0, cw, ch);
-  const frame = ctx.getImageData(0, 0, cw, ch);
-  const d = frame.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-    const v = Math.max(0, Math.min(255, Math.round((lum - 128) * AI_CONTRAST + 128)));
-    d[i] = d[i + 1] = d[i + 2] = v;
-  }
-  ctx.putImageData(frame, 0, 0);
-  return cv.toDataURL('image/jpeg', JPEG_QUALITY).split(',')[1];
+  return { mimeType: 'image/jpeg', data: cv.toDataURL('image/jpeg', JPEG_QUALITY).split(',')[1] };
 }
 
-export async function parseSinglePage(base64, country, signal) {
+export async function parseSinglePage(image, country, signal) {
+  const payload = typeof image === 'string'
+    ? { mimeType: 'image/jpeg', data: image }
+    : { mimeType: image.mimeType, data: image.data };
   const res = await fetch('/api/parse-menu', {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       country,
-      image: { mimeType: 'image/jpeg', data: base64 },
+      image: payload,
     }),
     signal,
   });

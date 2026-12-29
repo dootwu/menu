@@ -1,8 +1,7 @@
 export const MAX_IMAGES = 5;
-export const MAX_CONCURRENCY = 2;
-export const MAX_EDGE = 1200;
-export const JPEG_QUALITY = 0.70;
-export const AI_CONTRAST = 1.15;
+export const MAX_CONCURRENCY = 3;
+export const MAX_EDGE = 1400;
+export const JPEG_QUALITY = 0.78;
 export const TIP_PRESETS = [0, 5, 10, 15];
 
 export const CURRENCIES = {

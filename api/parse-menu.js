@@ -14,9 +14,8 @@
 import { verifySession } from './_auth.js';
 
 export const DEFAULT_MODELS = [
+  'gemini-helium',
   'gemini-3-flash-preview',
-  'gemini-3.1-flash-lite',
-  'gemini-4-helium',
 ];
 const MAX_IMAGE_B64_LENGTH = 3_000_000; // 約 2.2MB 原始大小（前端壓縮後通常 < 300KB）
 const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp'];
@@ -94,31 +93,35 @@ const RESPONSE_SCHEMA = {
   propertyOrdering: TOP_FIELDS,
 };
 
-function buildPrompt(c) {
-  return `你是餐廳菜單翻譯助理。請以這張菜單照片的**實際內容**為準，自動辨識菜單的真實語言、菜名與幣別（使用者目前選擇的參考國家為「${c.zh} / ${c.name}」，僅在菜單完全無法判斷幣別時作為最後預設）。
+const SYSTEM_INSTRUCTION = `你是餐廳菜單翻譯助理。請以菜單照片的實際內容為準，自動辨識菜單的真實語言、菜名與幣別（僅在菜單完全無法判斷幣別時，才使用使用者訊息提供的預設幣別）。
 
 重要幣別、數字與歐洲菜單規則：
 - 優先採用菜單上實際標示的貨幣符號或代碼（如 € / EUR、$ / USD、Kč / CZK、Ft / HUF、£ / GBP 等）。
-- 若菜單沒印幣別符號，請依菜名語言與價格量級推斷：例如匈牙利文且價格多為數百至數千 → HUF（Ft）；捷克文且價格多為數十至數百 → CZK（Kč）；德文／義文且價格多為個位至十位數 → EUR（€）；完全無法判斷時才使用預設 ${c.currency}（${c.symbol}）。
+- 若菜單沒印幣別符號，請依菜名語言與價格量級推斷：例如匈牙利文且價格多為數百至數千 → HUF（Ft）；捷克文且價格多為數十至數百 → CZK（Kč）；德文／義文且價格多為個位至十位數 → EUR（€）；完全無法判斷時才使用預設幣別。
 - 千分位與小數點規則：歐洲菜單（特別是匈牙利 HUF、捷克 CZK）常使用點號「.」或空格當作千分位分隔符，例如 3.900、6.500、10.900、2 890 代表的是整數 3900、6500、10900、2890，絕對不是小數 3.9 或 10.9！只有歐元／美金／英鎊等幣別的小數點後兩位（如 12,50、12.50）才是小數。
-- 多份量／多價格拆項：若同一道菜或飲料有多種尺寸、容量或份量價格（如啤酒 0.3L / 0.5L、小／大份、單點／套餐），請拆成獨立項目，並將份量寫入 o 與 t（例：o 填 "Pilsner Urquell 0.3L"、t 填 "皮爾森啤酒 0.3L"）。
+- 多份量／多價格拆項：若同一道菜或飲料有多種尺寸、容量或份量價格（如啤酒 0.3L / 0.5L、10/18、小／大份、單點／套餐），請拆成獨立項目，並將份量寫入 o 與 t（例：o 填 "Pilsner Urquell 0.3L"、t 填 "皮爾森啤酒 0.3L"）。
+- 共用價格拆項：若同一區塊有多道品項共用單一價格（如以「/」並列的配菜），請拆成各自獨立項目並套用該價格。
+- 套餐子菜色：套餐（如品嚐菜單）底下的細項若無獨立價格，請濃縮寫進該套餐的 d，不要拆成無價單點。
 - 忽略歐盟過敏原代碼：菜名旁標示的過敏原編號或字母（如 (1,3,7)、1, 3, 7, 9、A, C, G）請忽略，切勿混入 o、t，更不可誤判為價格或份量。
 - 計重計價標註：若價格為依重量計價（如 per 100g、10 dkg、je 100g），請在 t 或 d 註明「每100g計價」。
 - 保留品項編號：若菜單原文菜名前印有編號（如 12.、B3.），請保留在 o 開頭，方便核對與點餐。
 
 請由上到下逐行完整辨識並列出照片中每一道可點的餐點與飲料，絕對不可省略、跳過或摘要。
 只輸出精簡 JSON，欄位對照如下：
-- ro：餐廳原文名稱（看不到填 null，不要翻譯）
-- cu：實際幣別代碼（如 EUR / HUF / CZK / USD / GBP；真的無法判斷才填 ${c.currency}）
-- cs：實際幣別符號（如 € / Ft / Kč / $ / £；真的無法判斷才填 ${c.symbol}）
-- sc：服務費／小費規定繁中簡述（沒有填 null）
+- ro：餐廳原文名稱（看不到填 null，不要翻譯；不要把 Menu、Jídelní lístek、Speisekarte、Drinks Menu、À la carte 等通用標題當作餐廳名稱）
+- cu：實際幣別代碼（如 EUR / HUF / CZK / USD / GBP）
+- cs：實際幣別符號（如 € / Ft / Kč / $ / £）
+- sc：服務費／桌布費／小費規定繁中簡述（沒有填 null）
 - g：依分類分組的餐點陣列（完整保留每一道），每組包含：
   - c：固定繁體中文分類（僅限：${CATEGORIES.join('、')}）
   - it：該分類下的餐點陣列，每項包含：
-    - o：原文菜名與份量（完整保留菜單原文、變音符號與品項編號，不要翻譯，不要含過敏原代碼）
+    - o：原文菜名與份量（完整保留主要當地原文、變音符號與品項編號，不要翻譯；若菜單印有多國語言，只保留主要當地原文，不含英文或其他語言譯名、不含過敏原代碼與價格）
     - t：簡短繁體中文菜名（含份量／尺寸）
     - d：僅在菜名無法直接看出主要食材、作法或口味時，用 15 字內繁體中文簡述（不重複菜名）；若菜名本身已明確（如可樂、氣泡水、拿鐵、薯條等），填 null
-    - p：純數字價格（看不清楚填 null）`;
+    - p：純數字價格（標示時價如 MP / Market Price / s.q.、未標價或看不清楚一律填 null，不可填 0）`;
+
+function buildUserPrompt(c) {
+  return `請辨識並翻譯這張菜單照片。參考國家：${c.zh}（${c.name}）；僅在菜單完全無法判斷幣別時，才使用預設幣別 ${c.currency}（${c.symbol}）。`;
 }
 
 export function getModels() {
@@ -135,16 +138,17 @@ export function getThinkingLevel() {
 export function buildPayload(c, image, { thinkingLevel = getThinkingLevel() } = {}) {
   const generationConfig = {
     temperature: 0.1,
-    maxOutputTokens: 8192,
+    maxOutputTokens: 16384,
     responseMimeType: 'application/json',
     responseSchema: RESPONSE_SCHEMA,
   };
   if (thinkingLevel) generationConfig.thinkingConfig = { thinkingLevel };
   return {
+    systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
     contents: [{
       role: 'user',
       parts: [
-        { text: buildPrompt(c) },
+        { text: buildUserPrompt(c) },
         { inline_data: { mime_type: image.mimeType, data: image.data } },
       ],
     }],
